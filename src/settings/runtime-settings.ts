@@ -17,6 +17,12 @@ export const runtimeDefaults = {
 		soonReminderMinutes: 10,
 		finalReminderMinutes: 2
 	},
+	finance: {
+		targetMarginBps: 5000,
+		costAllowanceBps: 1000,
+		recommendationMinimumSamples: 20,
+		recommendationMinimumCharacters: 10000
+	},
 	models: { outlineModel: 'gpt-4.1' },
 	storage: { cleanupEnabled: true },
 	payments: { checkoutEnabled: false },
@@ -32,10 +38,17 @@ export const runtimeDefaults = {
 		globalCharactersPerDay: 500000,
 		userCharactersPerDay: 100000
 	},
-	pricing: { analysisCredits: 0, audioCreditsPer1000Characters: 0, welcomeCredits: 0 }
+	'usage-billing': {
+		creditValuePaise: 1,
+		analysisReservationCreditsPer1000Characters: 0,
+		audioReservationCreditsPer1000Characters: 0,
+		analysisMaximumCredits: null as number | null,
+		audioMaximumCredits: null as number | null
+	},
+	pricing: { welcomeCredits: 0 }
 };
 export type RuntimeSection = keyof typeof runtimeDefaults;
-export type RuntimeValues = Record<string, string | number | boolean>;
+export type RuntimeValues = Record<string, string | number | boolean | null>;
 
 export const processingEnvironment = {
 	maxRecoveryAttempts: 'AUDIO_MAX_RECOVERY_ATTEMPTS',

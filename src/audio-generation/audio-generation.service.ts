@@ -1,3 +1,10 @@
+import {
+	audioReservationShares,
+	assertUsageMaximum,
+	usagePolicy,
+	reservationCredits
+} from '../credits/usage-billing.js';
+import { withFinanceContext } from '../finance/finance-context.js';
 import { storyFolder, storageLabel, storyDownloadName, ownedExportKey } from './utils/audio-storage-names.js';
 import { CreditsService } from '../credits/credits.service.js';
 import { AppSettingsService } from '../settings/app-settings.service.js';
@@ -347,14 +354,35 @@ export class audioGenerationService implements OnModuleInit, OnModuleDestroy {
 		tx: import('../generated/prisma/client.js').Prisma.TransactionClient,
 		jobId: number,
 		userId: number,
-		storyId: number
+		storyId: number,
+		maxCredits?: number
 	) {
-		const items = await tx.audioGenerationJobItem.findMany({ where: { jobId } });
-		for (const item of items)
-			await this.credits.reserve(tx, userId, 'audio:' + item.id, 'AUDIO', [item.textSnapshot ?? ''], storyId);
+		const items = await tx.audioGenerationJobItem.findMany({ where: { jobId }, orderBy: { id: 'asc' } });
+		const policy = await usagePolicy(tx);
+		const shares = audioReservationShares(
+			policy,
+			items.map(item => item.textSnapshot ?? '')
+		);
+		assertUsageMaximum(
+			policy,
+			shares.reduce((a, b) => a + b, 0),
+			maxCredits
+		);
+		for (const [index, item] of items.entries())
+			await this.credits.reserve(
+				tx,
+				userId,
+				'audio:' + item.id,
+				'AUDIO',
+				[item.textSnapshot ?? ''],
+				storyId,
+				shares[index],
+				policy,
+				shares[index]
+			);
 	}
 
-	async createGenerationJob(storyId: number, userId: number) {
+	async createGenerationJob(storyId: number, userId: number, maxCredits?: number) {
 		await this.geminiTtsService.assertEnabled();
 		return withStoryLock(this.prisma, storyId, async tx => {
 			const story = await tx.audioStory.findFirst({
@@ -429,7 +457,7 @@ export class audioGenerationService implements OnModuleInit, OnModuleDestroy {
 				}
 			});
 
-			await this.reserveJob(tx, job.id, userId, storyId);
+			await this.reserveJob(tx, job.id, userId, storyId, maxCredits);
 			return {
 				id: job.id,
 				storyId: job.storyId,
@@ -441,7 +469,7 @@ export class audioGenerationService implements OnModuleInit, OnModuleDestroy {
 		});
 	}
 
-	async createSingleSceneJob(storyId: number, sceneId: number, userId: number) {
+	async createSingleSceneJob(storyId: number, sceneId: number, userId: number, maxCredits?: number) {
 		await this.geminiTtsService.assertEnabled();
 		return withStoryLock(this.prisma, storyId, async tx => {
 			const story = await tx.audioStory.findFirst({
@@ -519,7 +547,7 @@ export class audioGenerationService implements OnModuleInit, OnModuleDestroy {
 				}
 			});
 
-			await this.reserveJob(tx, job.id, userId, storyId);
+			await this.reserveJob(tx, job.id, userId, storyId, maxCredits);
 			return {
 				id: job.id,
 				storyId: job.storyId,
@@ -617,13 +645,17 @@ export class audioGenerationService implements OnModuleInit, OnModuleDestroy {
 				}
 
 				try {
-					const audio = await this.generateSceneAudio(
-						item.sceneId,
-						item.textSnapshot ?? undefined,
-						item.voiceIdSnapshot,
-						item.settingsSnapshot,
-						item.id,
-						{ jobId, startedAt }
+					const audio = await withFinanceContext(
+						{ storyId: job.storyId, creditReference: 'audio:' + item.id },
+						() =>
+							this.generateSceneAudio(
+								item.sceneId,
+								item.textSnapshot ?? undefined,
+								item.voiceIdSnapshot,
+								item.settingsSnapshot,
+								item.id,
+								{ jobId, startedAt }
+							)
 					);
 					if (!(await ownsJob())) return;
 					await this.prisma.audioGenerationJobItem.updateMany({
@@ -931,7 +963,7 @@ export class audioGenerationService implements OnModuleInit, OnModuleDestroy {
 		}
 	}
 
-	async retryFailedJob(jobId: number, userId: number) {
+	async retryFailedJob(jobId: number, userId: number, maxCredits?: number) {
 		await this.geminiTtsService.assertEnabled();
 		const job = await this.prisma.audioGenerationJob.findFirst({
 			where: {
@@ -1021,7 +1053,7 @@ export class audioGenerationService implements OnModuleInit, OnModuleDestroy {
 				}
 			});
 
-			await this.reserveJob(tx, retryJob.id, userId, job.storyId);
+			await this.reserveJob(tx, retryJob.id, userId, job.storyId, maxCredits);
 			return {
 				id: retryJob.id,
 				storyId: retryJob.storyId,

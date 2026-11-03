@@ -1,3 +1,5 @@
+import { Optional } from '@nestjs/common';
+import { FinanceUsageService } from '../finance/finance-usage.service.js';
 import { ProviderCredentialsService } from '../settings/provider-credentials.service.js';
 import { AppSettingsService } from '../settings/app-settings.service.js';
 import { AnalysisSettingsService } from '../settings/analysis-settings.service.js';
@@ -7,7 +9,7 @@ import { Injectable } from '@nestjs/common';
 import { GoogleGenAI } from '@google/genai';
 import { ConfigService } from '@nestjs/config';
 import { Type } from '@google/genai';
-import { StoryAnalysisSchema, type StoryAnalysisResult } from './schemas/story-analysis.schema.js';
+import { normalizeProviderAnalysis, type StoryAnalysisResult } from './schemas/story-analysis.schema.js';
 import { AiPromptService } from './services/ai-prompt.service.js';
 @Injectable()
 export class AiService {
@@ -17,8 +19,16 @@ export class AiService {
 		private readonly usage: AiUsageService,
 		private readonly settings: AppSettingsService,
 		private readonly credentials: ProviderCredentialsService,
-		private readonly analysisSettings: AnalysisSettingsService
+		private readonly analysisSettings: AnalysisSettingsService,
+		@Optional() private readonly finance?: FinanceUsageService
 	) {}
+
+	private track<T>(meta: import('../finance/finance-usage.service.js').UsageRequest, action: () => Promise<T>) {
+		return this.finance ? this.finance.capture(meta, action) : action();
+	}
+	async assertAudioEnabled() {
+		await this.settings.assertEnabled('audioEnabled');
+	}
 
 	async assertAnalysisEnabled() {
 		await this.settings.assertEnabled('analysisEnabled');
@@ -48,12 +58,13 @@ export class AiService {
 				'Configure an enabled Gemini model in Providers & Models before testing Gemini.'
 			);
 		return this.usage.execute(userId, 'diagnostics', 40, async () => {
-			const response = await (
-				await this.geminiClient()
-			).models.generateContent({
-				model,
-				contents: 'Reply with exactly: Gemini connected'
-			});
+			const client = await this.geminiClient();
+			const response = await this.track({ provider: 'gemini', model, userId, feature: 'diagnostics' }, () =>
+				client.models.generateContent({
+					model,
+					contents: 'Reply with exactly: Gemini connected'
+				})
+			);
 			return response.text;
 		});
 	}
@@ -87,48 +98,39 @@ export class AiService {
 		const response = await this.usage.execute(userId, 'analysis', content.length, async () => {
 			const client = await this.geminiClient();
 			await onRequest?.();
-			return client.models.generateContent({
-				model,
-				contents: content,
-				config: {
-					systemInstruction: systemInstruction,
-					httpOptions: { retryOptions: { attempts: 1 } },
-					maxOutputTokens: 16_384,
-					responseMimeType: 'application/json',
-					responseSchema: {
-						type: Type.OBJECT,
-						properties: {
-							characters: {
-								type: Type.ARRAY,
-								items: {
-									type: Type.OBJECT,
-									properties: {
-										name: { type: Type.STRING },
-										gender: { type: Type.STRING }
-									},
-									required: ['name', 'gender']
+			return this.track({ provider: 'gemini', model, userId, feature: 'analysis' }, () =>
+				client.models.generateContent({
+					model,
+					contents: content,
+					config: {
+						systemInstruction: systemInstruction,
+						httpOptions: { retryOptions: { attempts: 1 } },
+						maxOutputTokens: 16_384,
+						responseMimeType: 'application/json',
+						responseSchema: {
+							type: Type.OBJECT,
+							properties: {
+								scenes: {
+									type: Type.ARRAY,
+									items: {
+										type: Type.OBJECT,
+										properties: {
+											gender: { type: Type.STRING },
+											speakerName: { type: Type.STRING },
+											text: { type: Type.STRING },
+											language: { type: Type.STRING },
+											emotion: { type: Type.STRING },
+											style: { type: Type.STRING }
+										},
+										required: ['speakerName', 'gender', 'text', 'language', 'emotion', 'style']
+									}
 								}
 							},
-							scenes: {
-								type: Type.ARRAY,
-								items: {
-									type: Type.OBJECT,
-									properties: {
-										sceneOrder: { type: Type.INTEGER },
-										speakerName: { type: Type.STRING },
-										text: { type: Type.STRING },
-										language: { type: Type.STRING },
-										emotion: { type: Type.STRING },
-										style: { type: Type.STRING }
-									},
-									required: ['sceneOrder', 'speakerName', 'text', 'language', 'emotion', 'style']
-								}
-							}
-						},
-						required: ['characters', 'scenes']
+							required: ['scenes']
+						}
 					}
-				}
-			});
+				})
+			);
 		});
 
 		if (!response.text) {
@@ -136,7 +138,7 @@ export class AiService {
 		}
 
 		try {
-			return StoryAnalysisSchema.parse(JSON.parse(response.text));
+			return normalizeProviderAnalysis(JSON.parse(response.text));
 		} catch {
 			throw Object.assign(new Error('AI returned invalid analysis data'), {
 				code: 'INVALID_ANALYSIS_RESPONSE'
@@ -149,27 +151,30 @@ export class AiService {
 			throw new Error('Speech text cannot be empty');
 		}
 
-		const response = await this.usage.execute(userId, 'tts', text.length, async () =>
-			(await this.geminiClient()).models.generateContent({
-				model,
-				contents: [
-					{
-						role: 'user',
-						parts: [{ text }]
-					}
-				],
-				config: {
-					responseModalities: ['AUDIO'],
-					speechConfig: {
-						voiceConfig: {
-							prebuiltVoiceConfig: {
-								voiceName
+		const response = await this.usage.execute(userId, 'tts', text.length, async () => {
+			const client = await this.geminiClient();
+			return this.track({ provider: 'gemini', model, userId, feature: 'tts', audio: true }, () =>
+				client.models.generateContent({
+					model,
+					contents: [
+						{
+							role: 'user',
+							parts: [{ text }]
+						}
+					],
+					config: {
+						responseModalities: ['AUDIO'],
+						speechConfig: {
+							voiceConfig: {
+								prebuiltVoiceConfig: {
+									voiceName
+								}
 							}
 						}
 					}
-				}
-			})
-		);
+				})
+			);
+		});
 
 		const parts = response.candidates?.[0]?.content?.parts ?? [];
 

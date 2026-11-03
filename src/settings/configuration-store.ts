@@ -11,6 +11,8 @@ export const configurationGroups = {
 	storage: ['backend_settings', 'storage'],
 	payments: ['backend_settings', 'payments'],
 	models: ['openai_settings'],
+	finance: ['backend_settings', 'finance'],
+	'usage-billing': ['backend_settings', 'usageBilling'],
 	pricing: ['credits_settings']
 } as const;
 export function objectValue(value: unknown): ConfigValues {

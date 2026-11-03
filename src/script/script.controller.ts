@@ -1,4 +1,4 @@
-import { Body, Controller, Post, UseGuards } from '@nestjs/common';
+import { Body, Controller, Post, Req, UseGuards } from '@nestjs/common';
 import { AuthGuard } from '../auth/auth.guard.js';
 import { ScriptService } from './script.service.js';
 
@@ -8,7 +8,7 @@ export class ScriptController {
 
 	@UseGuards(AuthGuard)
 	@Post('outline/generate')
-	generateOutline(@Body() body: { title: string; language: string }) {
-		return this.scriptService.generateOutline(body.title, body.language);
+	generateOutline(@Req() req: { user: { id: number } }, @Body() body: { title: string; language: string }) {
+		return this.scriptService.generateOutline(body.title, body.language, req.user.id);
 	}
 }

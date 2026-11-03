@@ -15,6 +15,8 @@ NestJS backend for the separate AutoCanvas user/admin applications. PostgreSQL +
 For user UI setup/behavior see the web repository README and frontend guide when that checkout is available. Admin frontend status lives in the `autocanvas-admin` README.
 
 
+Model cost reporting additionally requires migration `20261101010000_model_cost_snapshots` and regenerated Prisma. It adds nullable original-character/environment/outcome metadata without rewriting history. Apply pending migrations to the intended database before deploying this API/admin; implementation tests migrate only disposable local test databases. See the [model cost contract](docs/api-overview.md#observed-model-cost-per-1000-characters).
+
 ## Local setup
 
 
@@ -204,3 +206,10 @@ AGENTS.md owns contributor/AI-agent rules. This README owns local setup and comm
 
 
 Razorpay checkout enablement is managed only by Super Admin → Pricing & Credits → Payment checkout. Credentials remain backend environment values. A disabled checkout does not disable existing payment verification/reconciliation or signed webhook processing. See [payments contract](docs/api-overview.md#runtime-admin-controls). Existing installations should save and verify their current effective flag before manually removing legacy `RAZORPAY_ENABLED`; agents must not edit real environment files.
+
+## Finance deployment prerequisite
+
+Before using Finance, apply `20261031130000_finance_ledger` using the existing migration command and regenerate Prisma. Set backend deployment tag `APP_ENV=local|sandbox|production` manually in the matching environment; keep NODE_ENV production for hosted sandbox/prod. Provider prices, FX, invoices and verified deductions require owner input through Super Admin Finance. No actual provider prices or historical costs are seeded. Read the [finance API contract](docs/api-overview.md#finance-ledger-and-reporting-super-admin) before deployment. Never run the disposable-test commands against an application database.
+
+
+Usage-based billing requires additive migration `20261031183000_usage_billing` and regenerated Prisma before matching API/admin/web deployment. New work has one usage-based system. Configure provider rates/FX, credit value and text reservation budgets through Super Admin. Analysis and audio have independent optional caps: blank/null uses normal usage, 0 is free, a number caps the usage charge. Removed pricing-mode/free-offer switches and fixed generation prices are not used. Historical accepted holds are preserved. No `.env` value or additional schema migration is needed for this simplification. See [usage charging contract](docs/api-overview.md#usage-based-charging). Tests migrate only disposable local databases, not application data.

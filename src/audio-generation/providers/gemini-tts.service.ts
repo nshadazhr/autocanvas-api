@@ -1,3 +1,5 @@
+import { Optional } from '@nestjs/common';
+import { FinanceUsageService } from '../../finance/finance-usage.service.js';
 import { safeAiError, isInvalidProviderKey } from '../../ai/usage/safe-ai-error.js';
 import { AiUsageService } from '../../ai/usage/ai-usage.service.js';
 import { AiCapacityError } from '../../ai/usage/ai-capacity.error.js';
@@ -14,9 +16,13 @@ export class GeminiTtsService {
 	constructor(
 		private readonly credentials: ProviderCredentialsService,
 		private readonly settings: AppSettingsService,
-		private readonly usage: AiUsageService
+		private readonly usage: AiUsageService,
+		@Optional() private readonly finance?: FinanceUsageService
 	) {}
 
+	private track<T>(meta: import('../../finance/finance-usage.service.js').UsageRequest, action: () => Promise<T>) {
+		return this.finance ? this.finance.capture(meta, action) : action();
+	}
 	assertEnabled() {
 		return this.settings.assertEnabled('audioEnabled');
 	}
@@ -79,14 +85,16 @@ export class GeminiTtsService {
 		const client = new GoogleGenAI({ apiKey, httpOptions: { timeout: 90000 } });
 		try {
 			return await this.usage.execute(userId, 'tts', text.length, () =>
-				client.models.generateContent({
-					model,
-					contents: [{ role: 'user', parts: [{ text }] }],
-					config: {
-						responseModalities: ['AUDIO'],
-						speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } }
-					}
-				})
+				this.track({ provider: 'gemini', model, userId, feature: 'tts', audio: true }, () =>
+					client.models.generateContent({
+						model,
+						contents: [{ role: 'user', parts: [{ text }] }],
+						config: {
+							responseModalities: ['AUDIO'],
+							speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } }
+						}
+					})
+				)
 			);
 		} catch (error) {
 			if (error instanceof AiCapacityError) throw error;

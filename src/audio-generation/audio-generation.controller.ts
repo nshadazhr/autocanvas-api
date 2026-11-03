@@ -1,5 +1,6 @@
+import { CreditMaximumDto } from '../credits/credit-maximum.dto.js';
 import { attachment } from './utils/audio-storage-names.js';
-import { Controller, Get, Param, ParseIntPipe, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseIntPipe, Post, Req, UseGuards } from '@nestjs/common';
 import { audioGenerationService } from './audio-generation.service.js';
 import type { AuthenticatedRequest } from '../common/interfaces/authenticated-request.interface.js';
 import { Res, Headers, HttpStatus, StreamableFile, BadRequestException } from '@nestjs/common';
@@ -16,8 +17,12 @@ export class AudioGenerationController {
 	) {}
 
 	@Post('stories/:storyId/jobs')
-	async createJob(@Param('storyId', ParseIntPipe) storyId: number, @Req() req: AuthenticatedRequest) {
-		const job = await this.audioGenerationService.createGenerationJob(storyId, req.user.id);
+	async createJob(
+		@Param('storyId', ParseIntPipe) storyId: number,
+		@Req() req: AuthenticatedRequest,
+		@Body() dto: CreditMaximumDto
+	) {
+		const job = await this.audioGenerationService.createGenerationJob(storyId, req.user.id, dto?.maxCredits);
 
 		this.audioGenerationService.startGenerationInBackground(job.id);
 
@@ -40,8 +45,12 @@ export class AudioGenerationController {
 	}
 
 	@Post('jobs/:jobId/retry')
-	async retryJob(@Param('jobId', ParseIntPipe) jobId: number, @Req() req: AuthenticatedRequest) {
-		const job = await this.audioGenerationService.retryFailedJob(jobId, req.user.id);
+	async retryJob(
+		@Param('jobId', ParseIntPipe) jobId: number,
+		@Req() req: AuthenticatedRequest,
+		@Body() dto: CreditMaximumDto
+	) {
+		const job = await this.audioGenerationService.retryFailedJob(jobId, req.user.id, dto?.maxCredits);
 
 		this.audioGenerationService.startGenerationInBackground(job.id);
 
@@ -165,9 +174,15 @@ export class AudioGenerationController {
 	async regenerateScene(
 		@Param('storyId', ParseIntPipe) storyId: number,
 		@Param('sceneId', ParseIntPipe) sceneId: number,
-		@Req() req: AuthenticatedRequest
+		@Req() req: AuthenticatedRequest,
+		@Body() dto: CreditMaximumDto
 	) {
-		const job = await this.audioGenerationService.createSingleSceneJob(storyId, sceneId, req.user.id);
+		const job = await this.audioGenerationService.createSingleSceneJob(
+			storyId,
+			sceneId,
+			req.user.id,
+			dto?.maxCredits
+		);
 
 		this.audioGenerationService.startGenerationInBackground(job.id);
 

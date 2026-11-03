@@ -180,15 +180,31 @@ export class AppSettingsService {
 			for (const [field, value] of Object.entries(values)) {
 				if (!Object.hasOwn(defaults, field)) throw new BadRequestException('Unknown setting: ' + field);
 				if (value === null) continue;
-				if (typeof value !== typeof defaults[field])
+				if (
+					typeof value !==
+					(name === 'usage-billing' && field.endsWith('MaximumCredits') ? 'number' : typeof defaults[field])
+				)
 					throw new BadRequestException('Invalid setting type: ' + field);
 				if (
 					typeof value === 'number' &&
 					(!Number.isSafeInteger(value) ||
-						value < (name === 'pricing' ? 0 : 1) ||
+						value < (name === 'pricing' || name === 'finance' || name === 'usage-billing' ? 0 : 1) ||
 						value > (name === 'processing' && field.endsWith('CharactersPerDay') ? 1000000000 : 1000000))
 				)
 					throw new BadRequestException('Numeric setting is out of range');
+				if (name === 'usage-billing' && field === 'creditValuePaise' && Number(value) < 1)
+					throw new BadRequestException('Credit value must be positive');
+				if (name === 'finance') {
+					const bounds: Record<string, number> = {
+						targetMarginBps: 9900,
+						costAllowanceBps: 100000,
+						recommendationMinimumSamples: 10000,
+						recommendationMinimumCharacters: 1000000
+					};
+					const upper = bounds[field];
+					if (Number(value) > upper || (field.startsWith('recommendationMinimum') && Number(value) < 1))
+						throw new BadRequestException('Finance setting out of range');
+				}
 				if (name === 'maintenance' && field.endsWith('ReminderMinutes') && Number(value) > 1440)
 					throw new BadRequestException('Reminder times must be 1–1440 minutes before start');
 				if (field === 'outlineModel' && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(String(value)))

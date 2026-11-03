@@ -7,11 +7,13 @@ export class ScriptService {
 		private readonly settings: AppSettingsService,
 		private readonly openai: OpenAIProvider
 	) {}
-	async generateOutline(title: string, language: string) {
+	async generateOutline(title: string, language: string, userId?: number) {
 		await this.settings.assertEnabled('scriptEnabled');
 		const { values } = await this.settings.section('models');
 		const response = await this.openai
 			.generateText({
+				userId,
+				feature: 'outline',
 				model: String(values.outlineModel),
 				systemPrompt:
 					'You are a Hindi moral story outline writer. Return a short story outline in the requested language.',

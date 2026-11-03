@@ -14,6 +14,7 @@ vi.mock('openai', () => ({
 		}
 	}
 }));
+import { normalizeProviderAnalysis } from '../../schemas/story-analysis.schema.js';
 import { OpenAIProvider } from '../../providers/openai.provider.js';
 import { OpenAIAnalysisProvider } from './openai-analysis.provider.js';
 import { GeminiAnalysisProvider } from './gemini-analysis.provider.js';
@@ -32,7 +33,17 @@ const output = {
 };
 describe('analysis provider adapters', () => {
 	it('reuses the OpenAI client with strict shared JSON schema, no hidden retries, and validates the output', async () => {
-		calls.text = JSON.stringify(output);
+		const lean = {
+			scenes: output.scenes.map(({ speakerName, text, language, emotion, style }) => ({
+				speakerName,
+				gender: 'Male',
+				text,
+				language,
+				emotion,
+				style
+			}))
+		};
+		calls.text = JSON.stringify(lean);
 		const credentials = { primary: vi.fn(async () => 'fixture-key') };
 		const settings = { assertEnabled: vi.fn(async () => {}) };
 		const provider = new OpenAIAnalysisProvider(
@@ -40,7 +51,7 @@ describe('analysis provider adapters', () => {
 			{ getPrompt: async () => 'fixture prompt' } as any,
 			{ execute: async (_u: any, _kind: any, _length: any, fn: any) => fn() } as any
 		);
-		expect(await provider.analyze('कहानी', 4, 'configured-model')).toEqual(output);
+		expect(await provider.analyze('कहानी', 4, 'configured-model')).toEqual(normalizeProviderAnalysis(lean));
 		expect(credentials.primary).toHaveBeenCalledWith('openai');
 		expect(settings.assertEnabled).toHaveBeenCalledWith('openaiEnabled');
 		expect(calls.options.at(-1)).toMatchObject({ maxRetries: 0, timeout: 90000 });
@@ -51,7 +62,7 @@ describe('analysis provider adapters', () => {
 				format: {
 					type: 'json_schema',
 					strict: true,
-					schema: { additionalProperties: false, required: ['characters', 'scenes'] }
+					schema: { additionalProperties: false, required: ['scenes'] }
 				}
 			}
 		});

@@ -1,3 +1,4 @@
+import { parseStoryCsv } from './story-csv-parser.js';
 import { Injectable } from '@nestjs/common';
 
 export interface ParsedSceneHeading {
@@ -7,6 +8,10 @@ export interface ParsedSceneHeading {
 
 @Injectable()
 export class StoryParserService {
+	parseCsv(csv: string, title?: string) {
+		return parseStoryCsv(csv, title);
+	}
+
 	parseHeadings(content: string): ParsedSceneHeading[] {
 		const scenes: ParsedSceneHeading[] = [];
 		const lines = content.split(/\r?\n/);

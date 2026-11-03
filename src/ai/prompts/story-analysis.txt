@@ -27,15 +27,11 @@ CHARACTER GENDER:
 - Use Male or Female when supported by the source.
 - If gender cannot be established, do not invent certainty.
 
-SCENE SEGMENTATION:
-- Preserve the original story order.
-- Assign sceneOrder sequentially starting from 1.
-- Do not skip or duplicate sceneOrder.
-- Preserve original SCENE headings and their intended
-  numbering when interpreting the source.
-- Never silently change original SCENE numbering.
-- If segmentation would shift original SCENE numbering,
-  do not silently renumber or merge source scenes.
+SEGMENT ORDER:
+- Return one scenes entry per original narration or dialogue segment.
+- Preserve the source sequence, including explicit SCENE boundaries.
+- Do not output scene numbers, titles or a separate characters array.
+- The application derives sequence numbers, titles and characters locally.
 
 LANGUAGE:
 - Hindi and Hinglish: hi-IN.
@@ -57,8 +53,8 @@ EMOTION:
 OUTPUT:
 - Return JSON only.
 - Follow the supplied response schema exactly.
-- Include characters and scenes arrays.
-- Every scene must include sceneOrder, speakerName,
-  text, language, emotion, and style.
-- Every character must include name and gender.
+- Include only the scenes array at the top level.
+- Every scene must include speakerName, gender, text, language, emotion and style.
+- Keep the same speaker name and gender across all entries for that speaker.
+- If gender cannot be established, use Unknown consistently.
 - Do not generate CSV, Markdown, or explanations.

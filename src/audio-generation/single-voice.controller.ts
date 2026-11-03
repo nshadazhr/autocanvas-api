@@ -1,3 +1,4 @@
+import { CreditMaximumDto } from '../credits/credit-maximum.dto.js';
 import { Body, Controller, Get, Param, ParseIntPipe, Post, Req, Res, StreamableFile, UseGuards } from '@nestjs/common';
 
 import type { Response } from 'express';
@@ -20,7 +21,7 @@ class CreateSingleVoiceDto {
 	content!: string;
 }
 
-class GenerateSingleVoiceDto {
+class GenerateSingleVoiceDto extends CreditMaximumDto {
 	@IsInt()
 	@Min(1)
 	voiceId!: number;
@@ -69,7 +70,8 @@ export class SingleVoiceController {
 	) {
 		return this.single.generate(id, req.user.id, dto.voiceId, dto.style, {
 			title: dto.title,
-			content: dto.content
+			content: dto.content,
+			maxCredits: dto.maxCredits
 		});
 	}
 

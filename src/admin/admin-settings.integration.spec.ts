@@ -274,10 +274,9 @@ describe.skipIf(!url)('Super Admin analysis-model settings', () => {
 	});
 	it('passes newly saved models to the actual analysis adapter without calling Google', async () => {
 		const result = {
-			characters: [{ name: 'Narrator', gender: 'Male' }],
 			scenes: [
 				{
-					sceneOrder: 1,
+					gender: 'Male',
 					speakerName: 'Narrator',
 					text: 'Hi',
 					language: 'en-US',
@@ -608,6 +607,92 @@ describe.skipIf(!url)('Super Admin analysis-model settings', () => {
 			delete configValues.RAZORPAY_ENABLED;
 		}
 	});
+
+	it('keeps recommendation thresholds private and restricts validated edits to Super Admin', async () => {
+		const route = '/admin/config/finance';
+		for (const token of [adminToken, memberToken]) {
+			await request(app.getHttpServer())
+				.get(route)
+				.set(auth(token))
+				.expect(token === adminToken ? 403 : 401);
+			await request(app.getHttpServer())
+				.patch(route)
+				.set(auth(token))
+				.send({ values: { recommendationMinimumSamples: 2 } })
+				.expect(token === adminToken ? 403 : 401);
+		}
+		await request(app.getHttpServer())
+			.patch(route)
+			.set(auth(superToken))
+			.set('Origin', 'https://untrusted.invalid')
+			.send({ values: { recommendationMinimumSamples: 2 } })
+			.expect(403);
+		for (const values of [
+			{ recommendationMinimumSamples: 0 },
+			{ recommendationMinimumSamples: 10001 },
+			{ recommendationMinimumSamples: 1.5 },
+			{ recommendationMinimumSamples: '2' },
+			{ recommendationMinimumCharacters: 0 },
+			{ recommendationMinimumCharacters: 1000001 }
+		]) {
+			await request(app.getHttpServer()).patch(route).set(auth(superToken)).send({ values }).expect(400);
+		}
+		const saved = await request(app.getHttpServer())
+			.patch(route)
+			.set(auth(superToken))
+			.send({ values: { recommendationMinimumSamples: 2, recommendationMinimumCharacters: 2000 } })
+			.expect(200);
+		expect(saved.body.values.recommendationMinimumSamples).toBe(2);
+		expect(saved.body.values.recommendationMinimumCharacters).toBe(2000);
+		const publicConfig = JSON.stringify((await request(app.getHttpServer()).get('/app-config').expect(200)).body);
+		expect(publicConfig).not.toMatch(/recommendationMinimum|targetMarginBps/);
+	});
+	it('protects usage controls, validates activation and keeps policy out of public config', async () => {
+		const route = '/admin/config/usage-billing';
+		for (const method of ['get', 'patch'] as const) {
+			await request(app.getHttpServer())
+				[method](route)
+				.set(auth(adminToken))
+				.send(method === 'patch' ? { values: { enabled: true } } : undefined)
+				.expect(403);
+			await request(app.getHttpServer())
+				[method](route)
+				.set(auth(memberToken))
+				.send(method === 'patch' ? { values: { enabled: true } } : undefined)
+				.expect(401);
+		}
+		await request(app.getHttpServer())
+			.patch(route)
+			.set(auth(superToken))
+			.send({ values: { enabled: true } })
+			.expect(400);
+		await request(app.getHttpServer())
+			.patch(route)
+			.set(auth(superToken))
+			.set('Origin', 'https://untrusted.invalid')
+			.send({ values: { enabled: false } })
+			.expect(403);
+		await request(app.getHttpServer())
+			.patch(route)
+			.set(auth(superToken))
+			.send({
+				values: {
+					creditValuePaise: 100,
+					analysisReservationCreditsPer1000Characters: 10,
+					audioReservationCreditsPer1000Characters: 10
+				}
+			})
+			.expect(200);
+		const debug = await request(app.getHttpServer()).get('/admin/config/debug').set(auth(superToken)).expect(200);
+		expect(debug.body.effectiveConfig.backend_settings.usageBilling.creditValuePaise).toEqual({
+			value: 100,
+			source: 'database'
+		});
+		const publicConfig = await request(app.getHttpServer()).get('/app-config').expect(200);
+		expect(JSON.stringify(publicConfig.body)).not.toMatch(
+			/usageBilling|creditValuePaise|analysisReservationCredits|targetMarginBps/
+		);
+	});
 	it('restricts login security reads/writes to current Super Admins and trusted origins', async () => {
 		const route = '/admin/config/security';
 		const payload = { values: { adminLoginAccountLimit: 6 } };
@@ -770,7 +855,7 @@ describe.skipIf(!url)('Super Admin analysis-model settings', () => {
 			.set(auth(superToken))
 			.send({ locale: 'hi', values: { heroTitle: 'नई कहानी' } })
 			.expect(200);
-		await settings.updateSection('pricing', { analysisCredits: 9 });
+		await settings.updateSection('pricing', { welcomeCredits: 9 });
 		await settings.updateSection('models', { outlineModel: 'gpt-test' });
 		const result = await request(app.getHttpServer()).get('/app-config').expect(200);
 		expect(result.body).toMatchObject({
@@ -1063,11 +1148,9 @@ describe.skipIf(!url)('Super Admin analysis-model settings', () => {
 
 	it('persists pricing configuration without immediately changing user balances', async () => {
 		const before = await prisma.user.findMany({ where: { id: { in: users } }, orderBy: { id: 'asc' } });
-		await settings.updateSection('pricing', { analysisCredits: 5, audioCreditsPer1000Characters: 2 });
+		await settings.updateSection('pricing', { welcomeCredits: 5 });
 		expect((await settings.section('pricing')).values).toEqual({
-			analysisCredits: 5,
-			audioCreditsPer1000Characters: 2,
-			welcomeCredits: 0
+			welcomeCredits: 5
 		});
 		expect(await prisma.user.findMany({ where: { id: { in: users } }, orderBy: { id: 'asc' } })).toEqual(before);
 	});

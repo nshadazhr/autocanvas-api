@@ -12,6 +12,9 @@ export class AudioStoryAnalysisService {
 		private readonly gemini: GeminiAnalysisProvider,
 		private readonly openai: OpenAIAnalysisProvider
 	) {}
+	assertImportEnabled() {
+		return this.aiService.assertAudioEnabled();
+	}
 	assertEnabled() {
 		return this.aiService.assertAnalysisEnabled();
 	}

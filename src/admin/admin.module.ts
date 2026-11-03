@@ -1,3 +1,5 @@
+import { FinanceModule } from '../finance/finance.module.js';
+import { AdminFinanceController } from './admin-finance.controller.js';
 import { AdminAnalysisPerformanceController } from './admin-analysis-performance.controller.js';
 import { AdminAnalysisPerformanceService } from './admin-analysis-performance.service.js';
 import { AdminAnalysisSettingsController } from './admin-analysis-settings.controller.js';
@@ -16,8 +18,9 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { AdminDashboardController } from './admin-dashboard.controller.js';
 import { AdminDashboardService } from './admin-dashboard.service.js';
 @Module({
-	imports: [CreditsModule, AuthModule, AppSettingsModule],
+	imports: [FinanceModule, CreditsModule, AuthModule, AppSettingsModule],
 	controllers: [
+		AdminFinanceController,
 		AdminAnalysisPerformanceController,
 		AdminAnalysisSettingsController,
 		AdminAnalysisJobsController,

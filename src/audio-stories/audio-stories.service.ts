@@ -1,3 +1,4 @@
+import { withFinanceContext, updateFinanceContext } from '../finance/finance-context.js';
 import {
 	finishAnalysisAttempt,
 	finishOpenAnalysisAttempts,
@@ -17,6 +18,8 @@ import {
 	ServiceUnavailableException
 } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
+import { storyInputSource } from './services/story-input-source.js';
+import { ImportStoryCsvDto } from './dto/import-story-csv.dto.js';
 import { CreateAudioStoryDto } from './dto/create-audio-story.dto.js';
 import { UpdateAudioStoryDto } from './dto/update-audio-story.dto.js';
 import { AudioStoryAnalysisService } from './audio-story-analysis.service.js';
@@ -29,7 +32,11 @@ import { ConfigService } from '@nestjs/config';
 import { AiUsageService } from '../ai/usage/ai-usage.service.js';
 import { AiCapacityError } from '../ai/usage/ai-capacity.error.js';
 import type { AudioStory, StoryAnalysisJob } from '../generated/prisma/client.js';
-import { StoryAnalysisSchema, type StoryAnalysisResult } from '../ai/schemas/story-analysis.schema.js';
+import {
+	StoryAnalysisSchema,
+	normalizeStoryAnalysis,
+	type StoryAnalysisResult
+} from '../ai/schemas/story-analysis.schema.js';
 import { BadRequestException } from '@nestjs/common';
 import { assertNoActiveJob, withStoryLock } from '../audio-generation/utils/audio-story-lock.js';
 import { UpdateStoryCastDto } from './dto/update-story-cast.dto.js';
@@ -58,6 +65,84 @@ export class AudioStoriesService implements OnModuleInit {
 				}
 			})
 		);
+	}
+
+	async importCsv(userId: number, dto: ImportStoryCsvDto, storyId?: number) {
+		await this.audioStoryAnalysisService.assertImportEnabled();
+		if (!dto.csv.trim() || dto.csv.length > this.usage.limit('ANALYSIS_MAX_CHARACTERS', 30_000)) {
+			throw new BadRequestException('CSV exceeds the configured analysis input length or is empty');
+		}
+		let result: StoryAnalysisResult;
+		try {
+			result = this.storyParserService.parseCsv(dto.csv, dto.title);
+		} catch (error) {
+			throw new BadRequestException({ code: 'INVALID_STORY_CSV', message: (error as Error).message });
+		}
+		const validation = this.storyAnalysisValidator.validate(result);
+		if (!validation.valid || result.scenes.length > this.usage.limit('ANALYSIS_MAX_SCENES', 200)) {
+			throw new BadRequestException({
+				code: 'INVALID_STORY_CSV',
+				message: 'CSV contains invalid or too many scenes'
+			});
+		}
+		const save = async (tx: Prisma.TransactionClient) => {
+			const previous = storyId ? await tx.audioStory.findFirst({ where: { id: storyId, userId } }) : null;
+			if (storyId && (!previous || previous.status.startsWith('SINGLE_')))
+				throw new NotFoundException('Audio story not found');
+			if (previous) {
+				await assertNoActiveJob(tx, previous.id);
+				const active = await tx.storyAnalysisJob.findFirst({
+					where: { storyId, status: { in: ['QUEUED', 'PROCESSING', 'WAITING'] } }
+				});
+				if (active)
+					throw new ConflictException('Wait for analysis to finish or cancel it before importing CSV');
+			}
+			const normalized = normalizeStoryAnalysis(result, dto.title?.trim() || previous?.title);
+			const content = normalized.scenes.map(scene => scene.text).join('\n\n');
+			const savedResult = {
+				...normalized,
+				source: 'CSV_IMPORT',
+				inputSource: 'CSV',
+				validation
+			} as Prisma.InputJsonValue;
+			const data = {
+				title: normalized.storyTitle!,
+				content,
+				analysisStatus: 'COMPLETED' as const,
+				analysisResult: savedResult,
+				analysisError: null,
+				analyzedAt: new Date(Math.max(Date.now(), (previous?.analyzedAt?.getTime() ?? 0) + 1)),
+				analysisStartedAt: null,
+				analysisAttemptId: null
+			};
+			const story = previous
+				? await tx.audioStory.update({ where: { id: previous.id }, data })
+				: await tx.audioStory.create({ data: { ...data, userId } });
+			await this.syncCharacters(tx, story.id, normalized.characters);
+			await this.syncScenes(tx, story.id, normalized.scenes);
+			const snapshot = {
+				...normalized,
+				storyId: story.id,
+				source: 'CSV_IMPORT',
+				inputSource: 'CSV',
+				validation
+			} as Prisma.InputJsonValue;
+			const updated = await tx.audioStory.update({ where: { id: story.id }, data: { analysisResult: snapshot } });
+			await tx.storyAnalysisJob.create({
+				data: {
+					storyId: story.id,
+					userId,
+					contentSnapshot: content,
+					contentHash: createHash('sha256').update(content).digest('hex'),
+					status: 'COMPLETED',
+					source: 'CSV_IMPORT',
+					resultSnapshot: snapshot,
+					completedAt: new Date()
+				}
+			});
+			return this.publicStory(updated);
+		};
+		return storyId ? withStoryLock(this.prisma, storyId, save) : this.prisma.$transaction(save);
 	}
 
 	async findAll(userId: number) {
@@ -122,10 +207,25 @@ export class AudioStoriesService implements OnModuleInit {
 					where: { id },
 					data: {
 						title: dto.title,
+						...(!contentChanged &&
+						dto.title !== undefined &&
+						story.analysisResult &&
+						typeof story.analysisResult === 'object' &&
+						!Array.isArray(story.analysisResult)
+							? {
+									analysisResult: {
+										...story.analysisResult,
+										storyTitle: dto.title
+									} as Prisma.InputJsonValue
+								}
+							: {}),
 						content: dto.content,
 						...(contentChanged
 							? {
-									analysisResult: Prisma.DbNull,
+									analysisResult:
+										storyInputSource(story.analysisResult) === 'CSV'
+											? { inputSource: 'CSV' }
+											: Prisma.DbNull,
 									analyzedAt: null,
 									analysisStatus: 'PENDING',
 									analysisError: null,
@@ -160,6 +260,7 @@ export class AudioStoriesService implements OnModuleInit {
 	private publicStory(story: AudioStory) {
 		return {
 			...story,
+			inputSource: storyInputSource(story.analysisResult),
 			analysisResult: this.publicAnalysisResult(story.analysisResult)
 		};
 	}
@@ -167,8 +268,8 @@ export class AudioStoriesService implements OnModuleInit {
 	private publicAnalysisResult(analysisResult: Prisma.JsonValue | null): Prisma.JsonValue | null {
 		if (!analysisResult || Array.isArray(analysisResult) || typeof analysisResult !== 'object')
 			return analysisResult;
-		const { source: _source, ...publicResult } = analysisResult as Prisma.JsonObject;
-		return publicResult;
+		const { source: _source, inputSource: _inputSource, ...publicResult } = analysisResult as Prisma.JsonObject;
+		return storyInputSource(analysisResult) === 'CSV' && !Array.isArray(publicResult.scenes) ? null : publicResult;
 	}
 
 	private jobDto(job: StoryAnalysisJob | null) {
@@ -235,11 +336,16 @@ export class AudioStoriesService implements OnModuleInit {
 		);
 	}
 
-	async analyze(id: number, userId: number) {
+	async analyze(id: number, userId: number, maxCredits?: number) {
 		await this.audioStoryAnalysisService.assertEnabled();
 		const job = await withStoryLock(this.prisma, id, async tx => {
 			const story = await tx.audioStory.findFirst({ where: { id, userId } });
 			if (!story || story.status.startsWith('SINGLE_')) throw new NotFoundException('Audio story not found');
+			if (storyInputSource(story.analysisResult) === 'CSV')
+				throw new ConflictException({
+					code: 'CSV_REIMPORT_REQUIRED',
+					message: 'Import a replacement CSV instead of analyzing this CSV story.'
+				});
 			if (!story.content.trim() || story.content.length > this.usage.limit('ANALYSIS_MAX_CHARACTERS', 30_000))
 				throw new BadRequestException('Script must contain between 1 and 30,000 characters');
 			const active = await tx.storyAnalysisJob.findFirst({
@@ -253,7 +359,7 @@ export class AudioStoriesService implements OnModuleInit {
 			const created = await tx.storyAnalysisJob.create({
 				data: { storyId: id, userId, contentSnapshot: story.content, contentHash: hash }
 			});
-			await this.credits.reserve(tx, userId, 'analysis:' + created.id, 'ANALYSIS', [], id);
+			await this.credits.reserve(tx, userId, 'analysis:' + created.id, 'ANALYSIS', [story.content], id, maxCredits);
 			await tx.audioStory.update({
 				where: { id },
 				data: {
@@ -471,6 +577,7 @@ export class AudioStoriesService implements OnModuleInit {
 							});
 						});
 						attemptId = attempt.id;
+						updateFinanceContext({ analysisAttemptId: attempt.id });
 					}
 				);
 			} catch (error) {
@@ -500,6 +607,7 @@ export class AudioStoriesService implements OnModuleInit {
 					scenes: parsed.map(scene => ({
 						sceneOrder: scene.sceneNumber,
 						speakerName: scene.speakerName,
+						gender: scene.gender,
 						text: scene.text,
 						language: 'hi-IN',
 						emotion: scene.emotion,
@@ -510,13 +618,21 @@ export class AudioStoriesService implements OnModuleInit {
 				if (validation.success && this.storyAnalysisValidator.validate(validation.data).valid) {
 					result = validation.data;
 					source = 'LOCAL_PARSER';
-				} else result = await analyze();
-			} else result = await analyze();
+				} else
+					result = await withFinanceContext(
+						{ storyId: job.storyId, creditReference: 'analysis:' + jobId },
+						analyze
+					);
+			} else
+				result = await withFinanceContext(
+					{ storyId: job.storyId, creditReference: 'analysis:' + jobId },
+					analyze
+				);
+			result = normalizeStoryAnalysis(result);
 			const validation = this.storyAnalysisValidator.validate(result);
 			if (!validation.valid || result.scenes.length > this.usage.limit('ANALYSIS_MAX_SCENES', 200))
 				throw new UnprocessableEntityException('Analysis result is invalid or contains too many scenes');
 			resultValidated = true;
-			const savedResult = { ...result, storyId: job.storyId, source, validation } as Prisma.InputJsonValue;
 			await withStoryLock(this.prisma, job.storyId, async tx => {
 				const current = await tx.storyAnalysisJob.findFirst({
 					where: { id: jobId, status: 'PROCESSING', leaseToken }
@@ -540,8 +656,15 @@ export class AudioStoriesService implements OnModuleInit {
 						);
 					return;
 				}
+				const savedResult = {
+					...normalizeStoryAnalysis(result, story.title),
+					inputSource: 'ANALYSIS',
+					storyId: job.storyId,
+					source,
+					validation
+				} as Prisma.InputJsonValue;
 				await assertNoActiveJob(tx, job.storyId);
-				await this.credits.finish(tx, 'analysis:' + jobId, true);
+				await this.credits.finish(tx, 'analysis:' + jobId, true, source === 'LOCAL_PARSER');
 				await this.syncCharacters(tx, job.storyId, result.characters);
 				await this.syncScenes(tx, job.storyId, result.scenes);
 				await tx.audioStory.update({

@@ -1,18 +1,3 @@
-export interface AnalyzedCharacter {
-	name: string;
-	gender: string;
-}
-
-export interface AnalyzedScene {
-	sceneOrder: number;
-	speakerName: string;
-	text: string;
-	language: string;
-	emotion: string;
-	style: string;
-}
-
-export interface StoryAnalysisResult {
-	characters: AnalyzedCharacter[];
-	scenes: AnalyzedScene[];
-}
+export type { StoryAnalysisResult } from '../schemas/story-analysis.schema.js';
+export type AnalyzedCharacter = import('../schemas/story-analysis.schema.js').StoryAnalysisResult['characters'][number];
+export type AnalyzedScene = import('../schemas/story-analysis.schema.js').StoryAnalysisResult['scenes'][number];

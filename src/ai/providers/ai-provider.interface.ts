@@ -1,6 +1,8 @@
 export type AIProviderName = 'openai' | 'gemini' | 'grok';
 
 export interface AITextRequest {
+	userId?: number;
+	feature?: string;
 	model: string;
 	systemPrompt: string;
 	userPrompt: string;
