@@ -205,6 +205,25 @@ export class AppSettingsService {
 					if (Number(value) > upper || (field.startsWith('recommendationMinimum') && Number(value) < 1))
 						throw new BadRequestException('Finance setting out of range');
 				}
+				if (name === 'assets-3d') {
+					// Upload transport is capped at 64 MB; a larger configured limit could never be used.
+					const upper = field.endsWith('FileMb') ? 64 : field === 'maxTextureSize' ? 8192 : 10000000;
+					if (Number(value) > upper) throw new BadRequestException('Asset setting out of range: ' + field);
+				}
+				if (name === 'studio-3d') {
+					const upper: Record<string, number> = {
+						maxProjectsPerUser: 10000,
+						maxScenesPerProject: 100,
+						maxObjectsPerScene: 500,
+						// The API's JSON body limit is 100 KB, so a larger document could never arrive.
+						maxDocumentKb: 95,
+						// Uploads are capped at 64 MB by the transport.
+						maxAudioFileMb: 64,
+						maxAudioFilesPerUser: 10000
+					};
+					if (Number(value) > upper[field])
+						throw new BadRequestException('Studio setting out of range: ' + field);
+				}
 				if (name === 'maintenance' && field.endsWith('ReminderMinutes') && Number(value) > 1440)
 					throw new BadRequestException('Reminder times must be 1–1440 minutes before start');
 				if (field === 'outlineModel' && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(String(value)))

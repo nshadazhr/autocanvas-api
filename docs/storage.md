@@ -32,6 +32,14 @@ The examples are illustrative Roman spellings. `audio-storage-names.ts` builds s
 
 Story ID remains the identity even if the title changes. New generations use the title at save time; existing recordings in the supported layout keep their saved keys. Job ID groups multi-scene generation; the unique take subfolder prevents a recovered worker from colliding with an upload that finished before its database transaction. Single voice uses its persisted generation attempt ID. New exports have independent export IDs. All writers retain no-overwrite semantics; R2 uses atomic `If-None-Match: *` conditional uploads. No database migration or bulk movement of existing objects is required.
 
+## 3D asset library layout
+
+The 3D asset library stores models and thumbnails under `3d-assets/<type>/<slug>/v<N>/` (for example `3d-assets/character/village_man/v1/village_man.glb`), through the same writer and tracked-upload receipts as audio. Each version is immutable. Automatic cleanup only collects `audio-stories/` and `temp/` keys, so these objects are deliberately never collected; a draft deletion removes its own files. See the [API overview](api-overview.md#3d-asset-library-super-admin-upload-signed-in-read).
+
+## 3D Studio audio library
+
+Audio in a user's 3D Studio audio library, uploaded or imported from Audio Studio (a copy of the `audio-stories/` file, so story cleanup never removes it), is stored under `user-audio/user-<userId>/<id>.<wav|mp3>` with the normal tracked-upload receipt. Files uploaded before migration `20261104150000_user_audio_library` keep their earlier `studio-3d/user-<userId>/project-<projectId>/audio/` locations; the migration moves rows, not objects. Storage cleanup does not collect either prefix. The library deletes its own objects: at once for an unused file, or 24 hours after removal once no saved timeline uses it (checked when the user next lists the library or deletes a project). An object can be left behind if that deletion fails, if the process stops between upload and save, or when a user account is deleted (its rows go with the user, its objects stay). See the [API overview](api-overview.md#audio-library-signed-in-owner).
+
 ## Environment setup
 
 Choose the writer explicitly for each deployment; NODE_ENV does not silently select storage:

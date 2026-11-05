@@ -45,7 +45,28 @@ export const runtimeDefaults = {
 		analysisMaximumCredits: null as number | null,
 		audioMaximumCredits: null as number | null
 	},
-	pricing: { welcomeCredits: 0 }
+	pricing: { welcomeCredits: 0 },
+	// Upload limits for the 3D studio asset library (draft values; see the private 3D asset specification).
+	'assets-3d': {
+		maxCharacterFileMb: 5,
+		maxAnimationFileMb: 1,
+		maxPropFileMb: 1,
+		maxEnvironmentFileMb: 15,
+		maxCharacterTriangles: 30000,
+		maxPropTriangles: 5000,
+		maxEnvironmentTriangles: 150000,
+		maxTextureSize: 2048
+	},
+	// 3D studio project limits per user. The document limit stays under the API's 100 KB JSON body limit.
+	'studio-3d': {
+		maxProjectsPerUser: 50,
+		maxScenesPerProject: 20,
+		maxObjectsPerScene: 100,
+		maxDocumentKb: 90,
+		maxAudioFileMb: 10,
+		// Per user audio library, shared by all of their projects.
+		maxAudioFilesPerUser: 200
+	}
 };
 export type RuntimeSection = keyof typeof runtimeDefaults;
 export type RuntimeValues = Record<string, string | number | boolean | null>;

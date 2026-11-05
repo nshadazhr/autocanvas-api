@@ -44,6 +44,8 @@ model User {
   audioJobs         AudioGenerationJob[]
   analysisJobs      StoryAnalysisJob[]
   animationProjects AnimationProject[]
+  studio3dProjects  Studio3dProject[]
+  audioLibrary      UserAudio[]
 }
 
 model PasswordReset {
@@ -422,6 +424,89 @@ model AnimationScene {
   project    AnimationProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
 
   @@index([projectId, sortOrder])
+}
+
+// 3D studio asset library. Every row is one immutable uploaded version; a new upload of the same
+// slug creates the next version. Files live in StorageService under 3d-assets/.
+enum Asset3dType {
+  CHARACTER
+  ANIMATION
+  PROP
+  ENVIRONMENT
+}
+
+enum Asset3dStatus {
+  DRAFT
+  PUBLISHED
+  RETIRED
+}
+
+model Asset3d {
+  id                String        @id @default(uuid())
+  type              Asset3dType
+  slug              String
+  version           Int
+  name              String
+  category          String?
+  tags              String[]
+  placement         String?
+  status            Asset3dStatus @default(DRAFT)
+  fileLocation      String
+  fileSize          Int
+  fileSha256        String
+  thumbnailLocation String?
+  // Parsed model summary and the validation report captured at upload time.
+  metadata          Json
+  createdById       Int
+  createdAt         DateTime      @default(now())
+  updatedAt         DateTime      @updatedAt
+  publishedAt       DateTime?
+
+  @@unique([type, slug, version])
+  @@index([type, status])
+  @@index([status, publishedAt])
+}
+
+// 3D studio projects. The whole editable document is saved at once; `revision` detects a save that
+// started from an older copy (another tab or device) so it can be refused instead of overwriting.
+model Studio3dProject {
+  id          String   @id @default(uuid())
+  userId      Int
+  name        String
+  aspectRatio String   @default("16:9")
+  document    Json
+  revision    Int      @default(1)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, updatedAt])
+}
+
+enum UserAudioSource {
+  UPLOAD
+  SCENE_AUDIO
+  STORY_AUDIO
+}
+
+// The user's audio library, shared by all of their 3D Studio projects. Files are stored through
+// StorageService. A removed file is hidden (deletedAt) but kept while a project timeline still uses it.
+model UserAudio {
+  id          String          @id @default(uuid())
+  userId      Int
+  name        String
+  location    String
+  contentType String
+  size        Int
+  // Where it came from: an upload, one Audio Studio line (SceneAudio id) or a whole-story file (AudioAsset id).
+  sourceType  UserAudioSource @default(UPLOAD)
+  sourceId    Int?
+  deletedAt   DateTime?
+  createdAt   DateTime        @default(now())
+  user        User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, sourceType, sourceId])
+  @@index([userId, deletedAt, createdAt])
 }
 
 // Durable analysis work and shared provider-usage accounting.

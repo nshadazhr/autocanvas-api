@@ -17,6 +17,8 @@ For user UI setup/behavior see the web repository README and frontend guide when
 
 Model cost reporting additionally requires migration `20261101010000_model_cost_snapshots` and regenerated Prisma. It adds nullable original-character/environment/outcome metadata without rewriting history. Apply pending migrations to the intended database before deploying this API/admin; implementation tests migrate only disposable local test databases. See the [model cost contract](docs/api-overview.md#observed-model-cost-per-1000-characters).
 
+The 3D asset library and 3D Studio projects require migrations `20261103120000_assets_3d`, `20261103180000_studio_3d_projects`, `20261104090000_studio_3d_audio` and `20261104150000_user_audio_library` and regenerated Prisma before deploying this code. The first three are additive; the last creates the per-user `UserAudio` library, copies existing `Studio3dAudio` rows into it (same ids and storage locations, no objects moved) and then drops `Studio3dAudio`. Review the SQL and the target database before running `npx prisma migrate deploy --config prisma7.config.ts`. See the [3D asset library](docs/api-overview.md#3d-asset-library-super-admin-upload-signed-in-read) and [3D Studio projects](docs/api-overview.md#3d-studio-projects-signed-in-owner) contracts.
+
 ## Local setup
 
 

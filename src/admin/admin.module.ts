@@ -1,5 +1,7 @@
 import { FinanceModule } from '../finance/finance.module.js';
 import { AdminFinanceController } from './admin-finance.controller.js';
+import { AdminAssets3dController } from './admin-assets-3d.controller.js';
+import { Assets3dModule } from '../assets-3d/assets-3d.module.js';
 import { AdminAnalysisPerformanceController } from './admin-analysis-performance.controller.js';
 import { AdminAnalysisPerformanceService } from './admin-analysis-performance.service.js';
 import { AdminAnalysisSettingsController } from './admin-analysis-settings.controller.js';
@@ -18,9 +20,10 @@ import { PrismaService } from '../prisma/prisma.service.js';
 import { AdminDashboardController } from './admin-dashboard.controller.js';
 import { AdminDashboardService } from './admin-dashboard.service.js';
 @Module({
-	imports: [FinanceModule, CreditsModule, AuthModule, AppSettingsModule],
+	imports: [FinanceModule, CreditsModule, AuthModule, AppSettingsModule, Assets3dModule],
 	controllers: [
 		AdminFinanceController,
+		AdminAssets3dController,
 		AdminAnalysisPerformanceController,
 		AdminAnalysisSettingsController,
 		AdminAnalysisJobsController,

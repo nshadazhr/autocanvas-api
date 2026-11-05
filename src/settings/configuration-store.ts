@@ -13,7 +13,9 @@ export const configurationGroups = {
 	models: ['openai_settings'],
 	finance: ['backend_settings', 'finance'],
 	'usage-billing': ['backend_settings', 'usageBilling'],
-	pricing: ['credits_settings']
+	pricing: ['credits_settings'],
+	'assets-3d': ['backend_settings', 'assets3d'],
+	'studio-3d': ['backend_settings', 'studio3d']
 } as const;
 export function objectValue(value: unknown): ConfigValues {
 	return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as ConfigValues) : {};
