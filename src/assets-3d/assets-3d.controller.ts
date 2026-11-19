@@ -6,10 +6,13 @@ import {
 	Param,
 	ParseUUIDPipe,
 	Query,
+	Res,
 	StreamableFile,
 	UseGuards
 } from '@nestjs/common';
+import type { Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard.js';
+import { keepFile, NO_STORE } from '../storage/file-cache.js';
 import { Studio3dEnabledGuard } from '../studio-3d/studio-3d-enabled.guard.js';
 import { Assets3dService } from './assets-3d.service.js';
 import { ASSET_TYPES } from './dto/create-asset.dto.js';
@@ -35,19 +38,23 @@ export class Assets3dController {
 		return this.assets.getForUser(id);
 	}
 
-	// A version's file never changes, so the browser may keep it.
+	// A version's file never changes, so the browser may keep it; errors are never kept (see keepFile).
 	@Get(':id/file')
-	@Header('Cache-Control', 'private, max-age=86400, immutable')
-	async file(@Param('id', ParseUUIDPipe) id: string) {
+	@Header('Cache-Control', NO_STORE)
+	async file(@Param('id', ParseUUIDPipe) id: string, @Res({ passthrough: true }) res: Response) {
 		const { file, contentType } = await this.assets.openModel(id, false);
+
+		keepFile(res);
 
 		return new StreamableFile(file.stream, { type: contentType, length: file.size });
 	}
 
 	@Get(':id/thumbnail')
-	@Header('Cache-Control', 'private, max-age=86400, immutable')
-	async thumbnail(@Param('id', ParseUUIDPipe) id: string) {
+	@Header('Cache-Control', NO_STORE)
+	async thumbnail(@Param('id', ParseUUIDPipe) id: string, @Res({ passthrough: true }) res: Response) {
 		const { file, contentType } = await this.assets.openThumbnail(id, false);
+
+		keepFile(res);
 
 		return new StreamableFile(file.stream, { type: contentType, length: file.size });
 	}

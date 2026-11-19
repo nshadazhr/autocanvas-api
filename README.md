@@ -19,6 +19,12 @@ Model cost reporting additionally requires migration `20261101010000_model_cost_
 
 The 3D asset library and 3D Studio projects require migrations `20261103120000_assets_3d`, `20261103180000_studio_3d_projects`, `20261104090000_studio_3d_audio` and `20261104150000_user_audio_library` and regenerated Prisma before deploying this code. The first three are additive; the last creates the per-user `UserAudio` library, copies existing `Studio3dAudio` rows into it (same ids and storage locations, no objects moved) and then drops `Studio3dAudio`. Review the SQL and the target database before running `npx prisma migrate deploy --config prisma7.config.ts`. See the [3D asset library](docs/api-overview.md#3d-asset-library-super-admin-upload-signed-in-read) and [3D Studio projects](docs/api-overview.md#3d-studio-projects-signed-in-owner) contracts.
 
+The 2D Studio rename requires migration `20261107120000_rename_animation_to_studio_2d` and regenerated Prisma before deploying this code. It renames `AnimationProject`/`AnimationScene` (and their keys, indexes and id sequences) to `Studio2dProject`/`Studio2dScene` in place, keeping every row, and moves a saved `enableVideoStudio` web setting to `enable2dStudio`. Deploy the web and admin apps that use `/studio-2d` and `enable2dStudio` together with it.
+
+2D Studio projects then need migration `20261108090000_studio_2d_project_document`. It stores each project as one document with a revision (like 3D Studio), moves the old scenes into it, removes the `Studio2dScene` table and the width/height/fps columns, and stops without changes if an old scene has saved `canvasData`. The `/studio-2d` routes now also require the `enable2dStudio` switch. Deploy the web and admin apps from the same change.
+
+The 2D asset library then needs migrations `20261109090000_studio_2d_picture_library` (the old `Asset2d` table) and `20261110090000_asset_library`, which creates `AssetFolder` and `Asset`, moves the old pictures into Library folders with their ids and drops `Asset2d`, and `20261111090000_asset_folder_cover` (folder cover columns). Deploy the web and admin apps from the same change.
+
 ## Local setup
 
 

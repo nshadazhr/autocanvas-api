@@ -27,25 +27,27 @@ model User {
   created_at        DateTime  @default(now())
   email_verified_at DateTime?
 
-  creditBalance Int @default(0)
-  creditWelcomeGranted Boolean @default(false)
-  creditsBlocked Boolean @default(false)
-  creditTransactions CreditTransaction[]
-  creditPurchases CreditPurchase[]
+  creditBalance        Int                 @default(0)
+  creditWelcomeGranted Boolean             @default(false)
+  creditsBlocked       Boolean             @default(false)
+  creditTransactions   CreditTransaction[]
+  creditPurchases      CreditPurchase[]
 
-  authSessions AuthSession[]
+  authSessions  AuthSession[]
   passwordReset PasswordReset?
-  identities AuthIdentity[]
-  projects   Project[]
-  scripts    Script[]
+  identities    AuthIdentity[]
+  projects      Project[]
+  scripts       Script[]
 
   // Audio Studio
-  audioStories      AudioStory[]
-  audioJobs         AudioGenerationJob[]
-  analysisJobs      StoryAnalysisJob[]
-  animationProjects AnimationProject[]
-  studio3dProjects  Studio3dProject[]
-  audioLibrary      UserAudio[]
+  audioStories     AudioStory[]
+  audioJobs        AudioGenerationJob[]
+  analysisJobs     StoryAnalysisJob[]
+  studio2dProjects Studio2dProject[]
+  studio3dProjects Studio3dProject[]
+  audioLibrary     UserAudio[]
+  assetFolders     AssetFolder[]
+  assets           Asset[]
 }
 
 model PasswordReset {
@@ -396,34 +398,108 @@ enum AudioJobItemStatus {
   CANCELLED
 }
 
-// Animation Studio (isolated from Audio Studio)
-model AnimationProject {
-  id        Int              @id @default(autoincrement())
-  userId    Int
-  name      String
-  width     Int              @default(1920)
-  height    Int              @default(1080)
-  fps       Int              @default(24)
-  createdAt DateTime         @default(now())
-  updatedAt DateTime         @updatedAt
-  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
-  scenes    AnimationScene[]
+// 2D Studio (isolated from Audio Studio). Renamed from AnimationProject by migration
+// 20261107120000_rename_animation_to_studio_2d. Migration 20261108090000_studio_2d_project_document
+// moved its scenes from the old Studio2dScene table into `document`, like the 3D studio.
+model Studio2dProject {
+  id          Int      @id @default(autoincrement())
+  userId      Int
+  name        String
+  aspectRatio String   @default("16:9")
+  // The whole project (scenes and, later, their objects) as one JSON document; see src/studio-2d/project-document.ts.
+  document    Json
+  revision    Int      @default(1)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@index([userId])
+  @@index([userId, updatedAt])
 }
 
-model AnimationScene {
-  id         Int              @id @default(autoincrement())
-  projectId  Int
-  name       String
-  sortOrder  Int              @default(0)
-  durationMs Int              @default(5000)
-  canvasData Json?
-  createdAt  DateTime         @default(now())
-  updatedAt  DateTime         @updatedAt
-  project    AnimationProject @relation(fields: [projectId], references: [id], onDelete: Cascade)
+// Asset library shared by admin and users (see docs/api-overview.md#2d-studio-asset-library).
+// An area keeps 2D and 3D files apart; AUDIO is the one area both studios read.
+enum AssetSpace {
+  STUDIO_2D
+  STUDIO_3D
+  AUDIO
+}
 
-  @@index([projectId, sortOrder])
+enum AssetKind {
+  IMAGE
+  AUDIO
+  VIDEO
+}
+
+// How a picture is placed on the 2D canvas: a background covers the frame, a prop is placed at its size.
+enum AssetImageRole {
+  BACKGROUND
+  PROP
+}
+
+enum AssetStatus {
+  DRAFT
+  PUBLISHED
+  RETIRED
+}
+
+// A folder of the admin Library (ownerId null) or of one user's My Assets. A raw unique index in the
+// migration keeps sibling names unique without case. Depth, same-library parents and "only empty folders
+// can be deleted" are checked in code.
+model AssetFolder {
+  id               String     @id @default(uuid())
+  ownerId          Int?
+  space            AssetSpace
+  parentId         String?
+  name             String
+  sortOrder        Int        @default(0)
+  // Optional cover picture shown on the folder's card; without one the editor draws a default.
+  coverLocation    String?
+  coverContentType String?
+  coverUpdatedAt   DateTime?
+  createdAt        DateTime   @default(now())
+  updatedAt        DateTime   @updatedAt
+
+  owner    User?         @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  parent   AssetFolder?  @relation("AssetFolderTree", fields: [parentId], references: [id], onDelete: Restrict)
+  children AssetFolder[] @relation("AssetFolderTree")
+  assets   Asset[]
+
+  @@index([ownerId, space, parentId, sortOrder])
+}
+
+// One uploaded file of the admin Library (ownerId null) or of a user's My Assets; files live in
+// StorageService under assets/. 2D picture objects point at `id`. Admin files start as drafts; a retired
+// Library file or a deleted user file leaves the library but keeps working in projects that use it.
+model Asset {
+  id           String          @id @default(uuid())
+  ownerId      Int?
+  space        AssetSpace
+  folderId     String?
+  kind         AssetKind
+  imageRole    AssetImageRole?
+  name         String
+  tags         String[]        @default([])
+  status       AssetStatus     @default(DRAFT)
+  fileLocation String
+  fileSize     Int
+  fileSha256   String
+  contentType  String
+  originalName String
+  // Read from the file at upload: pixel size for images and video, length for audio and video.
+  width        Int?
+  height       Int?
+  durationMs   Int?
+  createdById  Int?
+  deletedAt    DateTime?
+  createdAt    DateTime        @default(now())
+  updatedAt    DateTime        @updatedAt
+  publishedAt  DateTime?
+
+  owner  User?        @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  folder AssetFolder? @relation(fields: [folderId], references: [id], onDelete: Restrict)
+
+  @@index([ownerId, space, deletedAt, status])
+  @@index([folderId])
 }
 
 // 3D studio asset library. Every row is one immutable uploaded version; a new upload of the same
@@ -605,37 +681,40 @@ model AiRequestLease {
 
 // Revocable, independent browser sessions for the user app and admin dashboard.
 model AuthSession {
-  id String @id @default(uuid())
-  userId Int
-  realm String
+  id          String    @id @default(uuid())
+  userId      Int
+  realm       String
   refreshHash String
-  expiresAt DateTime
-  revokedAt DateTime?
-  createdAt DateTime @default(now())
-  user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+  expiresAt   DateTime
+  revokedAt   DateTime?
+  createdAt   DateTime  @default(now())
+  user        User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
   @@index([userId, realm])
   @@index([expiresAt])
 }
 
 model AuthRateBucket {
-  key String @id
-  attempts Int @default(0)
+  key       String   @id
+  attempts  Int      @default(0)
   expiresAt DateTime
+
   @@index([expiresAt])
 }
 
 // Immutable role-change records; IDs/emails are snapshots, retained if accounts are removed.
 model AdminRoleAudit {
-  id Int @id @default(autoincrement())
-  actorId Int?
-  actorEmail String?
-  targetId Int
+  id          Int      @id @default(autoincrement())
+  actorId     Int?
+  actorEmail  String?
+  targetId    Int
   targetEmail String
-  action String
-  fromRole UserRole
-  toRole UserRole
-  reason String
-  createdAt DateTime @default(now())
+  action      String
+  fromRole    UserRole
+  toRole      UserRole
+  reason      String
+  createdAt   DateTime @default(now())
+
   @@index([targetId, id])
 }
 
@@ -648,108 +727,115 @@ model Configuration {
 
 // Ledger references make reservations, refunds, grants and payment credits idempotent.
 model CreditTransaction {
-  id String @id @default(uuid())
-  userId Int
-  reference String @unique
-  amount Int
-  type String
-  status String
-  reason String
-  actorId Int?
-  storyId Int?
+  id        String   @id @default(uuid())
+  userId    Int
+  reference String   @unique
+  amount    Int
+  type      String
+  status    String
+  reason    String
+  actorId   Int?
+  storyId   Int?
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  user      User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+
   @@index([userId, createdAt, id])
 }
+
 model CreditPack {
-  id String @id @default(uuid())
-  name String
-  credits Int
+  id          String   @id @default(uuid())
+  name        String
+  credits     Int
   amountPaise Int
-  active Boolean @default(true)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  active      Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
 }
+
 model CreditPurchase {
-  id String @id @default(uuid())
-  userId Int
-  requestId String
-  packId String
-  packName String
-  credits Int
-  amountPaise Int
-  currency String @default("INR")
+  id            String   @id @default(uuid())
+  userId        Int
+  requestId     String
+  packId        String
+  packName      String
+  credits       Int
+  amountPaise   Int
+  currency      String   @default("INR")
   providerKeyId String
-  orderId String? @unique
-  paymentId String? @unique
-  status String @default("CREATING")
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  user User @relation(fields: [userId], references: [id], onDelete: Restrict)
+  orderId       String?  @unique
+  paymentId     String?  @unique
+  status        String   @default("CREATING")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  user          User     @relation(fields: [userId], references: [id], onDelete: Restrict)
+
   @@unique([userId, requestId])
   @@index([userId, createdAt])
 }
 
 // Upload receipts and deletion tombstones. No provider credentials are stored here.
 model StorageObject {
-  id String @id @default(uuid())
-  location String @unique
-  scope String
-  cleanupToken String?
-  status String @default("UPLOADING")
+  id            String   @id @default(uuid())
+  location      String   @unique
+  scope         String
+  cleanupToken  String?
+  status        String   @default("UPLOADING")
   nextCleanupAt DateTime
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
   @@index([status, nextCleanupAt])
 }
 
 // Finance records contain identifiers, numeric usage and pricing only: no prompts or credentials.
 model FinanceRate {
-  id String @id @default(uuid())
-  requestId String @unique
-  provider String
-  model String
-  billingRoute String @default("DIRECT")
-  currency String
-  fxToInr Decimal @db.Decimal(24, 8)
-  unitRates Json
+  id            String   @id @default(uuid())
+  requestId     String   @unique
+  provider      String
+  model         String
+  billingRoute  String   @default("DIRECT")
+  currency      String
+  fxToInr       Decimal  @db.Decimal(24, 8)
+  unitRates     Json
   effectiveFrom DateTime
-  actorId Int
-  note String
-  createdAt DateTime @default(now())
+  actorId       Int
+  note          String
+  createdAt     DateTime @default(now())
+
   @@unique([provider, model, billingRoute, effectiveFrom])
   @@index([provider, model, effectiveFrom])
 }
 
 model FinanceUsage {
-  id String @id @default(uuid())
-  provider String
-  requestedModel String
-  servedModel String?
-  billingRoute String @default("DIRECT")
-  requestId String?
-  userId Int?
-  storyId Int?
-  creditReference String?
-  analysisAttemptId String?
-  feature String
-  environment String
-  granularity String @default("SDK_CALL")
-  status String @default("STARTED")
-  httpStatus Int?
-  units Json?
-  usageComplete Boolean @default(false)
-  rateId String?
-  rateSnapshot Json?
-  estimatedInr Decimal? @db.Decimal(24, 8)
-  confirmedInr Decimal? @db.Decimal(24, 8)
+  id                 String    @id @default(uuid())
+  provider           String
+  requestedModel     String
+  servedModel        String?
+  billingRoute       String    @default("DIRECT")
+  requestId          String?
+  userId             Int?
+  storyId            Int?
+  creditReference    String?
+  analysisAttemptId  String?
+  feature            String
+  environment        String
+  granularity        String    @default("SDK_CALL")
+  status             String    @default("STARTED")
+  httpStatus         Int?
+  units              Json?
+  usageComplete      Boolean   @default(false)
+  rateId             String?
+  rateSnapshot       Json?
+  estimatedInr       Decimal?  @db.Decimal(24, 8)
+  confirmedInr       Decimal?  @db.Decimal(24, 8)
   reconciliationNote String?
-  reconciledBy Int?
-  startedAt DateTime @default(now())
-  finishedAt DateTime?
-  durationMs Int?
-  updatedAt DateTime @updatedAt
+  reconciledBy       Int?
+  startedAt          DateTime  @default(now())
+  finishedAt         DateTime?
+  durationMs         Int?
+  updatedAt          DateTime  @updatedAt
+
   @@index([environment, startedAt])
   @@index([provider, requestedModel, startedAt])
   @@index([creditReference])
@@ -757,153 +843,161 @@ model FinanceUsage {
 }
 
 model FinancePayment {
-  id String @id @default(uuid())
-  purchaseId String @unique
-  paymentId String @unique
-  orderId String
-  userId Int
-  environment String
-  mode String
-  grossInr Decimal @db.Decimal(24, 8)
-  feeInr Decimal? @db.Decimal(24, 8)
-  feeTaxInr Decimal? @db.Decimal(24, 8)
-  salesTaxInr Decimal? @db.Decimal(24, 8)
-  refundedInr Decimal @default(0) @db.Decimal(24, 8)
-  deductionsVerified Boolean @default(false)
-  reviewRequired Boolean @default(false)
-  capturedAt DateTime
-  updatedAt DateTime @updatedAt
+  id                 String   @id @default(uuid())
+  purchaseId         String   @unique
+  paymentId          String   @unique
+  orderId            String
+  userId             Int
+  environment        String
+  mode               String
+  grossInr           Decimal  @db.Decimal(24, 8)
+  feeInr             Decimal? @db.Decimal(24, 8)
+  feeTaxInr          Decimal? @db.Decimal(24, 8)
+  salesTaxInr        Decimal? @db.Decimal(24, 8)
+  refundedInr        Decimal  @default(0) @db.Decimal(24, 8)
+  deductionsVerified Boolean  @default(false)
+  reviewRequired     Boolean  @default(false)
+  capturedAt         DateTime
+  updatedAt          DateTime @updatedAt
+
   @@index([environment, capturedAt])
 }
 
 model FinanceCreditLot {
-  sequence Int @unique @default(autoincrement())
-  environment String @default("unclassified")
-  id String @id @default(uuid())
-  userId Int
-  reference String @unique
-  purchaseId String?
-  kind String
-  issued Int
-  remaining Int
-  grossUnitInr Decimal? @db.Decimal(24, 12)
-  createdAt DateTime @default(now())
-  allocations FinanceCreditAllocation[]
+  sequence     Int                       @unique @default(autoincrement())
+  environment  String                    @default("unclassified")
+  id           String                    @id @default(uuid())
+  userId       Int
+  reference    String                    @unique
+  purchaseId   String?
+  kind         String
+  issued       Int
+  remaining    Int
+  grossUnitInr Decimal?                  @db.Decimal(24, 12)
+  createdAt    DateTime                  @default(now())
+  allocations  FinanceCreditAllocation[]
+
   @@index([userId, createdAt, id])
 }
 
 model FinanceCreditAllocation {
   reservedQuantity Int?
-  environment String @default("unclassified")
-  id String @id @default(uuid())
-  transactionId String
-  creditReference String
-  userId Int
-  storyId Int?
-  lotId String
-  quantity Int
-  kind String
-  status String
-  createdAt DateTime @default(now())
-  settledAt DateTime?
-  lot FinanceCreditLot @relation(fields: [lotId], references: [id], onDelete: Restrict)
+  environment      String           @default("unclassified")
+  id               String           @id @default(uuid())
+  transactionId    String
+  creditReference  String
+  userId           Int
+  storyId          Int?
+  lotId            String
+  quantity         Int
+  kind             String
+  status           String
+  createdAt        DateTime         @default(now())
+  settledAt        DateTime?
+  lot              FinanceCreditLot @relation(fields: [lotId], references: [id], onDelete: Restrict)
+
   @@unique([transactionId, lotId])
   @@index([status, settledAt])
   @@index([creditReference])
 }
 
 model FinanceExpense {
-  id String @id @default(uuid())
-  requestId String @unique
-  category String
-  service String
-  reference String
+  id          String   @id @default(uuid())
+  requestId   String   @unique
+  category    String
+  service     String
+  reference   String
   environment String
-  currency String
-  amount Decimal @db.Decimal(24, 8)
-  fxToInr Decimal @db.Decimal(24, 8)
-  amountInr Decimal @db.Decimal(24, 8)
-  status String
+  currency    String
+  amount      Decimal  @db.Decimal(24, 8)
+  fxToInr     Decimal  @db.Decimal(24, 8)
+  amountInr   Decimal  @db.Decimal(24, 8)
+  status      String
   periodStart DateTime
-  periodEnd DateTime
-  recurrence String
-  note String
-  actorId Int
-  createdAt DateTime @default(now())
+  periodEnd   DateTime
+  recurrence  String
+  note        String
+  actorId     Int
+  createdAt   DateTime @default(now())
+
   @@unique([service, reference])
   @@index([environment, periodStart, periodEnd])
 }
 
 model FinanceStatement {
-  id String @id @default(uuid())
-  requestId String @unique
-  provider String
+  id           String   @id @default(uuid())
+  requestId    String   @unique
+  provider     String
   billingRoute String
-  reference String
-  environment String
-  currency String
-  amount Decimal @db.Decimal(24, 8)
-  fxToInr Decimal @db.Decimal(24, 8)
-  amountInr Decimal @db.Decimal(24, 8)
-  periodStart DateTime
-  periodEnd DateTime
-  note String
-  actorId Int
-  createdAt DateTime @default(now())
+  reference    String
+  environment  String
+  currency     String
+  amount       Decimal  @db.Decimal(24, 8)
+  fxToInr      Decimal  @db.Decimal(24, 8)
+  amountInr    Decimal  @db.Decimal(24, 8)
+  periodStart  DateTime
+  periodEnd    DateTime
+  note         String
+  actorId      Int
+  createdAt    DateTime @default(now())
+
   @@unique([provider, billingRoute, reference])
   @@index([environment, periodStart, periodEnd])
 }
 
 model FinancePeriodReview {
-  id String @id @default(uuid())
-  environment String
-  periodStart DateTime
-  periodEnd DateTime
+  id               String   @id @default(uuid())
+  environment      String
+  periodStart      DateTime
+  periodEnd        DateTime
   expensesComplete Boolean
-  billingComplete Boolean
-  note String
-  actorId Int
-  updatedAt DateTime @updatedAt
+  billingComplete  Boolean
+  note             String
+  actorId          Int
+  updatedAt        DateTime @updatedAt
+
   @@unique([environment, periodStart, periodEnd])
 }
 
 model FinanceAudit {
-  id String @id @default(uuid())
-  actorId Int
-  action String
-  entityId String
-  details Json
+  id        String   @id @default(uuid())
+  actorId   Int
+  action    String
+  entityId  String
+  details   Json
   createdAt DateTime @default(now())
+
   @@index([createdAt])
 }
 
 // Immutable policy snapshot for one accepted user billing reservation.
 model UsageBillingReservation {
-  reference String @id
-  transactionId String @unique
-  userId Int
-  storyId Int
-  kind String
-  status String @default("RESERVED")
-  heldCredits Int
-  chargedCredits Int?
-  calculatedCredits Int?
-  providerCostInr Decimal? @db.Decimal(24, 8)
-  marginBps Int
-  overheadBps Int
-  creditValuePaise Int
-  freeOffer Boolean
-  providerCalls Int @default(0)
-  inputCharacters Int?
-  environment String?
-  workOutcome String?
-  reviewReason String?
-  sourceNote String?
-  actorId Int?
-  reconciliationRequestId String? @unique
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-  settledAt DateTime?
+  reference               String    @id
+  transactionId           String    @unique
+  userId                  Int
+  storyId                 Int
+  kind                    String
+  status                  String    @default("RESERVED")
+  heldCredits             Int
+  chargedCredits          Int?
+  calculatedCredits       Int?
+  providerCostInr         Decimal?  @db.Decimal(24, 8)
+  marginBps               Int
+  overheadBps             Int
+  creditValuePaise        Int
+  freeOffer               Boolean
+  providerCalls           Int       @default(0)
+  inputCharacters         Int?
+  environment             String?
+  workOutcome             String?
+  reviewReason            String?
+  sourceNote              String?
+  actorId                 Int?
+  reconciliationRequestId String?   @unique
+  createdAt               DateTime  @default(now())
+  updatedAt               DateTime  @updatedAt
+  settledAt               DateTime?
+
   @@index([status, createdAt])
   @@index([userId, createdAt])
   @@index([environment, createdAt])

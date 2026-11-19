@@ -8,13 +8,16 @@ import {
 	ParseUUIDPipe,
 	Post,
 	Request,
+	Res,
 	StreamableFile,
 	UploadedFile,
 	UseGuards,
 	UseInterceptors
 } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
+import type { Response } from 'express';
 import { AuthGuard } from '../auth/auth.guard.js';
+import { keepFile, NO_STORE } from '../storage/file-cache.js';
 import { Studio3dEnabledGuard } from './studio-3d-enabled.guard.js';
 import type { UploadedAudioFile } from './audio-files.js';
 import { ImportAudioDto } from './dto/project.dto.js';
@@ -58,11 +61,13 @@ export class UserAudioController {
 		return this.library.importAudio(req.user.id, dto);
 	}
 
-	// A stored file never changes, so the browser may keep it.
+	// A stored file never changes, so the browser may keep it; errors are never kept (see keepFile).
 	@Get(':id')
-	@Header('Cache-Control', 'private, max-age=86400, immutable')
-	async open(@Request() req: Req, @Param('id', ParseUUIDPipe) id: string) {
+	@Header('Cache-Control', NO_STORE)
+	async open(@Request() req: Req, @Param('id', ParseUUIDPipe) id: string, @Res({ passthrough: true }) res: Response) {
 		const { file, contentType } = await this.library.open(req.user.id, id);
+
+		keepFile(res);
 
 		return new StreamableFile(file.stream, { type: contentType, length: file.size });
 	}

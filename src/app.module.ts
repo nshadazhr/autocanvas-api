@@ -13,7 +13,7 @@ import { AudioStoriesModule } from './audio-stories/audio-stories.module.js';
 import { AiModule } from './ai/ai.module.js';
 import { VoicesModule } from './voices/voices.module.js';
 import { AudioGenerationModule } from './audio-generation/audio-generation.module.js';
-import { AnimationModule } from './animation/animation.module.js';
+import { Studio2dModule } from './studio-2d/studio-2d.module.js';
 import { Assets3dModule } from './assets-3d/assets-3d.module.js';
 import { Studio3dModule } from './studio-3d/studio-3d.module.js';
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
@@ -32,7 +32,7 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
 		AiModule,
 		VoicesModule,
 		AudioGenerationModule,
-		AnimationModule,
+		Studio2dModule,
 		Assets3dModule,
 		Studio3dModule,
 		AdminModule

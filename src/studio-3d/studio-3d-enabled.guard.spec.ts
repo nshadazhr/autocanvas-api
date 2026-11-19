@@ -17,7 +17,7 @@ describe('3D Studio switch', () => {
 	it('lets requests through only when enable3dStudio is exactly true', async () => {
 		expect(await guardWith({ enable3dStudio: true }).canActivate()).toBe(true);
 
-		for (const values of [{}, { enable3dStudio: false }, { enable3dStudio: 'true' }, { enableVideoStudio: true }]) {
+		for (const values of [{}, { enable3dStudio: false }, { enable3dStudio: 'true' }, { enable2dStudio: true }]) {
 			const refused = await guardWith(values)
 				.canActivate()
 				.catch((error: unknown) => error);

@@ -37,7 +37,7 @@ describe.skipIf(!databaseUrl)('admin dashboard PostgreSQL/HTTP reporting', () =>
 		baselineProjects =
 			(await prisma.project.count()) +
 			(await prisma.audioStory.count()) +
-			(await prisma.animationProject.count());
+			(await prisma.studio2dProject.count());
 		baselineJobs = await prisma.audioGenerationJob.count();
 		for (const role of ['ADMIN', 'SUPERADMIN', 'USER'] as const) {
 			const account = await prisma.user.create({
@@ -108,7 +108,9 @@ describe.skipIf(!databaseUrl)('admin dashboard PostgreSQL/HTTP reporting', () =>
 	});
 	it('counts all project kinds, job statuses and partial failures exactly once', async () => {
 		await prisma.project.create({ data: { userId: member.id, name: 'Regular fixture' } });
-		await prisma.animationProject.create({ data: { userId: member.id, name: 'Animation fixture' } });
+		await prisma.studio2dProject.create({
+			data: { userId: member.id, name: '2D Studio fixture', document: { version: 1, scenes: [] } }
+		});
 		const story = await prisma.audioStory.create({ data: { userId: member.id, title: 'Reporting fixture' } });
 		await prisma.audioGenerationJob.createMany({
 			data: Object.values(AudioJobStatus).map((status) => ({ storyId: story.id, userId: member.id, status }))

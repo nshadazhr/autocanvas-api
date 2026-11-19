@@ -57,6 +57,35 @@ export const runtimeDefaults = {
 		maxEnvironmentTriangles: 150000,
 		maxTextureSize: 2048
 	},
+	// 2D Studio project limits per user. The document limit stays under the API's 100 KB JSON body limit.
+	'studio-2d': {
+		maxProjectsPerUser: 50,
+		maxScenesPerProject: 50,
+		maxObjectsPerScene: 100,
+		maxCameraShots: 50,
+		// Audio clips in one scene (they can play on several lanes at once).
+		maxAudioClips: 20,
+		maxDocumentKb: 90,
+		// Longest scene a user can make, in minutes: each scene's own timeline is at most this long.
+		maxSceneMinutes: 10,
+		// Picture library uploads (Super Admin): file size and the longest side in pixels.
+		maxPictureFileMb: 5,
+		maxPictureSide: 4096,
+		// Each user's My Assets: folder nesting, folder count, file count and total storage.
+		maxUserFolderDepth: 2,
+		maxUserFolders: 100,
+		maxUserAssets: 500,
+		maxUserStorageMb: 500
+	},
+	// The Audio area of the asset library, shared by 2D and 3D Studio: upload size and each user's own
+	// audio folders (nesting, folder count, file count and total storage).
+	'audio-library': {
+		maxAudioFileMb: 20,
+		maxUserFolderDepth: 2,
+		maxUserFolders: 100,
+		maxUserFiles: 200,
+		maxUserStorageMb: 500
+	},
 	// 3D studio project limits per user. The document limit stays under the API's 100 KB JSON body limit.
 	'studio-3d': {
 		maxProjectsPerUser: 50,

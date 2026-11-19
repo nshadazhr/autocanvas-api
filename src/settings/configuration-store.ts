@@ -15,7 +15,9 @@ export const configurationGroups = {
 	'usage-billing': ['backend_settings', 'usageBilling'],
 	pricing: ['credits_settings'],
 	'assets-3d': ['backend_settings', 'assets3d'],
-	'studio-3d': ['backend_settings', 'studio3d']
+	'studio-2d': ['backend_settings', 'studio2d'],
+	'studio-3d': ['backend_settings', 'studio3d'],
+	'audio-library': ['backend_settings', 'audioLibrary']
 } as const;
 export function objectValue(value: unknown): ConfigValues {
 	return value !== null && typeof value === 'object' && !Array.isArray(value) ? (value as ConfigValues) : {};

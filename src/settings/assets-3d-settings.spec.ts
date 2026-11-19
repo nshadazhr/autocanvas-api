@@ -41,4 +41,66 @@ describe('assets-3d runtime settings validation', () => {
 	])('rejects studio-3d %j', async values => {
 		await expect(service.updateSection('studio-3d', values)).rejects.toBeInstanceOf(BadRequestException);
 	});
+
+	it('has defaults for every 2D Studio limit', () => {
+		expect(Object.keys(runtimeDefaults['studio-2d']).sort()).toEqual([
+			'maxAudioClips',
+			'maxCameraShots',
+			'maxDocumentKb',
+			'maxObjectsPerScene',
+			'maxPictureFileMb',
+			'maxPictureSide',
+			'maxProjectsPerUser',
+			'maxSceneMinutes',
+			'maxScenesPerProject',
+			'maxUserAssets',
+			'maxUserFolderDepth',
+			'maxUserFolders',
+			'maxUserStorageMb'
+		]);
+	});
+
+	it.each([
+		[{ maxDocumentKb: 96 }],
+		[{ maxProjectsPerUser: 10001 }],
+		[{ maxScenesPerProject: 201 }],
+		[{ maxScenesPerProject: 0 }],
+		[{ maxProjectsPerUser: '5' }],
+		[{ maxObjectsPerScene: 501 }],
+		[{ maxPictureFileMb: 21 }],
+		[{ maxPictureSide: 8193 }],
+		[{ maxSceneMinutes: 61 }],
+		[{ maxCameraShots: 501 }],
+		[{ maxAudioClips: 101 }],
+		[{ maxUserFolderDepth: 11 }],
+		[{ maxUserFolders: 1001 }],
+		[{ maxUserAssets: 10001 }],
+		[{ maxUserStorageMb: 100001 }],
+		[{ maxAudioFileMb: 10 }]
+	])('rejects studio-2d %j', async values => {
+		await expect(service.updateSection('studio-2d', values)).rejects.toBeInstanceOf(BadRequestException);
+	});
+
+	it('has defaults for every audio library limit', () => {
+		expect(Object.keys(runtimeDefaults['audio-library']).sort()).toEqual([
+			'maxAudioFileMb',
+			'maxUserFiles',
+			'maxUserFolderDepth',
+			'maxUserFolders',
+			'maxUserStorageMb'
+		]);
+	});
+
+	it.each([
+		[{ maxAudioFileMb: 51 }],
+		[{ maxAudioFileMb: 0 }],
+		[{ maxUserFolderDepth: 11 }],
+		[{ maxUserFolders: 1001 }],
+		[{ maxUserFiles: 10001 }],
+		[{ maxUserStorageMb: 100001 }],
+		[{ maxUserFiles: '5' }],
+		[{ maxPictureFileMb: 5 }]
+	])('rejects audio-library %j', async values => {
+		await expect(service.updateSection('audio-library', values)).rejects.toBeInstanceOf(BadRequestException);
+	});
 });

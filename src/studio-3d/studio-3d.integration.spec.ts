@@ -338,10 +338,16 @@ describe.skipIf(!databaseUrl)('3D studio projects (PostgreSQL + HTTP)', () => {
 
 		expect(Buffer.compare(streamed.body as Buffer, wav)).toBe(0);
 		expect(streamed.headers['content-type']).toContain('audio/wav');
+		// The file may be kept by the browser; a refusal must never be kept.
+		expect(streamed.headers['cache-control']).toBe('private, max-age=86400, immutable');
 		expect((await prisma.userAudio.findUniqueOrThrow({ where: { id: uploaded.body.id } })).location).toContain(
 			`user-audio/user-${users[0]}/`
 		);
-		await request(server).get(`/user-audio/${uploaded.body.id}`).set(auth(stranger)).expect(404);
+		expect(
+			(await request(server).get(`/user-audio/${uploaded.body.id}`).set(auth(stranger)).expect(404)).headers[
+				'cache-control'
+			]
+		).toBe('private, no-store');
 		await request(server).delete(`/user-audio/${uploaded.body.id}`).set(auth(stranger)).expect(404);
 
 		// Two projects use the same file; another user cannot use it.

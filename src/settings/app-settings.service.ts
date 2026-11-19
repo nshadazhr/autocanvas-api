@@ -210,6 +210,39 @@ export class AppSettingsService {
 					const upper = field.endsWith('FileMb') ? 64 : field === 'maxTextureSize' ? 8192 : 10000000;
 					if (Number(value) > upper) throw new BadRequestException('Asset setting out of range: ' + field);
 				}
+				if (name === 'studio-2d') {
+					const upper: Record<string, number> = {
+						maxProjectsPerUser: 10000,
+						maxScenesPerProject: 200,
+						maxObjectsPerScene: 500,
+						maxCameraShots: 500,
+						maxAudioClips: 100,
+						// The API's JSON body limit is 100 KB, so a larger document could never arrive.
+						maxDocumentKb: 95,
+						maxSceneMinutes: 60,
+						// Picture uploads are capped at 20 MB by the transport.
+						maxPictureFileMb: 20,
+						maxPictureSide: 8192,
+						maxUserFolderDepth: 10,
+						maxUserFolders: 1000,
+						maxUserAssets: 10000,
+						maxUserStorageMb: 100000
+					};
+					if (Number(value) > upper[field])
+						throw new BadRequestException('Studio setting out of range: ' + field);
+				}
+				if (name === 'audio-library') {
+					const upper: Record<string, number> = {
+						// Audio uploads are capped at 50 MB by the transport.
+						maxAudioFileMb: 50,
+						maxUserFolderDepth: 10,
+						maxUserFolders: 1000,
+						maxUserFiles: 10000,
+						maxUserStorageMb: 100000
+					};
+					if (Number(value) > upper[field])
+						throw new BadRequestException('Audio library setting out of range: ' + field);
+				}
 				if (name === 'studio-3d') {
 					const upper: Record<string, number> = {
 						maxProjectsPerUser: 10000,

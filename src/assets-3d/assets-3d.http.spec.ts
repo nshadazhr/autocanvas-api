@@ -111,6 +111,18 @@ describe('asset library HTTP routes', () => {
 		const userFile = await request(app.getHttpServer()).get(`/assets-3d/${created.body.id}/file`).expect(200);
 
 		expect(userFile.headers['cache-control']).toBe('private, max-age=86400, immutable');
+
+		// Failures are never kept by the browser: no thumbnail here, and an unknown file.
+		const noThumbnail = await request(app.getHttpServer()).get(`/assets-3d/${created.body.id}/thumbnail`);
+
+		expect(noThumbnail.status).toBeGreaterThanOrEqual(400);
+		expect(noThumbnail.headers['cache-control']).toBe('private, no-store');
+
+		const unknown = await request(app.getHttpServer())
+			.get('/assets-3d/00000000-0000-4000-8000-000000000999/file')
+			.expect(404);
+
+		expect(unknown.headers['cache-control']).toBe('private, no-store');
 	});
 
 	it('rejects unknown fields, a missing type and malformed identifiers', async () => {

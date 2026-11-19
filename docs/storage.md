@@ -34,6 +34,8 @@ Story ID remains the identity even if the title changes. New generations use the
 
 ## 3D asset library layout
 
+Routes that stream a stored file that never changes (2D asset files, Audio area files, 3D models and thumbnails, user audio) use `src/storage/file-cache.ts`: the route's default header is `private, no-store`, and `keepFile(res)` switches it to `private, max-age=86400, immutable` only after the file has opened, so an error (for example a 500 while the API restarts) is never cached by the browser.
+
 The 3D asset library stores models and thumbnails under `3d-assets/<type>/<slug>/v<N>/` (for example `3d-assets/character/village_man/v1/village_man.glb`), through the same writer and tracked-upload receipts as audio. Each version is immutable. Automatic cleanup only collects `audio-stories/` and `temp/` keys, so these objects are deliberately never collected; a draft deletion removes its own files. See the [API overview](api-overview.md#3d-asset-library-super-admin-upload-signed-in-read).
 
 ## 3D Studio audio library
