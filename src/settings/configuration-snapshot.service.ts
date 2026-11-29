@@ -74,7 +74,9 @@ export class ConfigurationSnapshotService {
 				'storage',
 				'payments',
 				'models',
-				'pricing'
+				'pricing',
+				'finance',
+				'usage-billing'
 			] as const) {
 				const section = await this.settings.section(name);
 				const [group, path] = configurationGroups[name] as readonly string[];

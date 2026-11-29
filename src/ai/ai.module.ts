@@ -1,3 +1,4 @@
+import { FinanceModule } from '../finance/finance.module.js';
 import { GeminiAnalysisProvider } from './analysis/providers/gemini-analysis.provider.js';
 import { OpenAIAnalysisProvider } from './analysis/providers/openai-analysis.provider.js';
 import { OpenAIProvider } from './providers/openai.provider.js';
@@ -10,7 +11,7 @@ import { AiService } from './ai.service.js';
 import { AiPromptService } from './services/ai-prompt.service.js';
 
 @Module({
-	imports: [AiUsageModule, ConfigModule, AppSettingsModule],
+	imports: [FinanceModule, AiUsageModule, ConfigModule, AppSettingsModule],
 	controllers: [AiController],
 	providers: [GeminiAnalysisProvider, OpenAIAnalysisProvider, OpenAIProvider, AiService, AiPromptService],
 	exports: [GeminiAnalysisProvider, OpenAIAnalysisProvider, AiService, AiPromptService]

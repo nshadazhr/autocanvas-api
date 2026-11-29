@@ -1,3 +1,13 @@
+import {
+	assertUsageMaximum,
+	publicBilling,
+	usagePolicy,
+	reservationCredits,
+	settleUsage,
+	reconcileUsage
+} from './usage-billing.js';
+import { decimal, deploymentEnvironment } from '../finance/finance-math.js';
+import { seedOpeningLots, issueLot, allocateLots, settleLots } from '../finance/credit-accounting.js';
 import { StoryAnalysisSchema } from '../ai/schemas/story-analysis.schema.js';
 import { BadRequestException, ConflictException, HttpException, Injectable, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service.js';
@@ -24,20 +34,6 @@ export class CreditsService {
 			})
 		) as Record<keyof typeof runtimeDefaults.pricing, number>;
 	}
-	cost(kind: CreditKind, texts: string[], pricing: Awaited<ReturnType<CreditsService['pricing']>>) {
-		const cost =
-			kind === 'ANALYSIS'
-				? pricing.analysisCredits
-				: texts.reduce(
-						(sum, text) =>
-							sum +
-							Math.ceil((Array.from(text.trim()).length * pricing.audioCreditsPer1000Characters) / 1000),
-						0
-					);
-		if (!Number.isSafeInteger(cost) || cost < 0 || cost > MAX_BALANCE)
-			throw new BadRequestException('Credit cost is out of range');
-		return cost;
-	}
 	private async lock(tx: Tx, userId: number) {
 		await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR UPDATE`;
 		const user = await tx.user.findUnique({ where: { id: userId } });
@@ -50,6 +46,8 @@ export class CreditsService {
 		const { welcomeCredits } = await this.pricing(tx);
 		if (user.creditBalance + welcomeCredits > MAX_BALANCE)
 			throw new BadRequestException('Welcome grant would put balance out of range');
+		await seedOpeningLots(tx, userId, user.creditBalance);
+		await issueLot(tx, userId, welcomeCredits, `welcome:${userId}`, 'WELCOME');
 		await tx.user.update({
 			where: { id: userId },
 			data: { creditWelcomeGranted: true, creditBalance: { increment: welcomeCredits } }
@@ -66,7 +64,17 @@ export class CreditsService {
 				}
 			});
 	}
-	async reserve(tx: Tx, userId: number, reference: string, kind: CreditKind, texts: string[], storyId: number) {
+	async reserve(
+		tx: Tx,
+		userId: number,
+		reference: string,
+		kind: CreditKind,
+		texts: string[],
+		storyId: number,
+		maxCredits?: number,
+		acceptedPolicy?: Awaited<ReturnType<typeof usagePolicy>>,
+		acceptedAmount?: number
+	) {
 		await this.welcome(tx, userId);
 		const user = await this.lock(tx, userId);
 		if (user.creditsBlocked)
@@ -80,7 +88,11 @@ export class CreditsService {
 				throw new ConflictException('Credit reservation is no longer available');
 			return existing;
 		}
-		const amount = this.cost(kind, texts, await this.pricing(tx));
+		const policy = acceptedPolicy ?? (await usagePolicy(tx));
+		const amount = acceptedAmount ?? reservationCredits(policy, kind, texts);
+		if (!Number.isSafeInteger(amount) || amount < 0 || amount > reservationCredits(policy, kind, texts))
+			throw new BadRequestException('Invalid reservation allocation');
+		assertUsageMaximum(policy, amount, maxCredits);
 		if (user.creditBalance < amount)
 			throw new HttpException(
 				{
@@ -91,8 +103,9 @@ export class CreditsService {
 				},
 				402
 			);
+		await seedOpeningLots(tx, userId, user.creditBalance);
 		await tx.user.update({ where: { id: userId }, data: { creditBalance: { decrement: amount } } });
-		return tx.creditTransaction.create({
+		const entry = await tx.creditTransaction.create({
 			data: {
 				reference,
 				userId,
@@ -103,16 +116,40 @@ export class CreditsService {
 				storyId
 			}
 		});
+		await allocateLots(tx, entry);
+		await tx.usageBillingReservation.create({
+			data: {
+				reference,
+				transactionId: entry.id,
+				userId,
+				storyId,
+				kind,
+				heldCredits: amount,
+				inputCharacters: texts.reduce((total, text) => total + Array.from(text.trim()).length, 0),
+				environment: deploymentEnvironment(),
+				freeOffer: amount === 0,
+				creditValuePaise: policy.creditValuePaise,
+				marginBps: policy.marginBps,
+				overheadBps: policy.overheadBps
+			}
+		});
+		return entry;
 	}
 	/** Call inside the same transaction that saves success/failure/cancellation. */
-	async finish(tx: Tx, reference: string, success: boolean) {
+	async finish(tx: Tx, reference: string, success: boolean, noProviderUsage = false) {
 		const entry = await tx.creditTransaction.findUnique({ where: { reference } });
 		if (!entry) return; // Work already running before billing was deployed is not retroactively charged.
 		await this.lock(tx, entry.userId);
+		await tx.usageBillingReservation.updateMany({
+			where: { reference, workOutcome: null },
+			data: { workOutcome: success ? (noProviderUsage ? 'NO_PROVIDER' : 'SUCCEEDED') : 'UNSUCCESSFUL' }
+		});
+		if (await settleUsage(tx, reference, success, noProviderUsage)) return;
 		const changed = await tx.creditTransaction.updateMany({
 			where: { id: entry.id, status: 'RESERVED' },
 			data: { status: success ? 'COMPLETED' : 'REFUNDED' }
 		});
+		if (changed.count) await settleLots(tx, entry.id, success);
 		if (changed.count && !success)
 			await tx.user.update({
 				where: { id: entry.userId },
@@ -146,12 +183,13 @@ export class CreditsService {
 		)
 			throw new BadRequestException('Adjustment would put balance out of range');
 		await tx.user.update({ where: { id: userId }, data: { creditBalance: { increment: amount } } });
-		return {
-			entry: await tx.creditTransaction.create({
-				data: { userId, reference, amount, type, status: 'COMPLETED', reason, actorId }
-			}),
-			created: true
-		};
+		const entry = await tx.creditTransaction.create({
+			data: { userId, reference, amount, type, status: 'COMPLETED', reason, actorId }
+		});
+		await seedOpeningLots(tx, userId, user.creditBalance);
+		if (amount > 0) await issueLot(tx, userId, amount, reference, type);
+		else if (amount < 0) await allocateLots(tx, entry, true);
+		return { entry, created: true };
 	}
 	async wallet(userId: number) {
 		await this.prisma.$transaction(tx => this.welcome(tx, userId));
@@ -175,7 +213,9 @@ export class CreditsService {
 				select: { id: true, name: true, credits: true, amountPaise: true }
 			})
 		]);
+		const billing = publicBilling(await usagePolicy(this.prisma));
 		return {
+			billing,
 			balance: user.creditBalance,
 			reserved: -(held._sum.amount ?? 0),
 			blocked: user.creditsBlocked,
@@ -184,6 +224,15 @@ export class CreditsService {
 			purchases,
 			packs
 		};
+	}
+	async billingReview(reference: string, providerCostInr: string, actorId: number, note: string, requestId: string) {
+		const cost = decimal(providerCostInr);
+		return this.prisma.$transaction(async tx => {
+			const row = await tx.usageBillingReservation.findUnique({ where: { reference } });
+			if (!row) throw new NotFoundException('Usage reservation not found');
+			await this.lock(tx, row.userId);
+			return reconcileUsage(tx, reference, cost, actorId, note, requestId);
+		});
 	}
 	async history(userId: number, cursor?: string) {
 		if (cursor && !(await this.prisma.creditTransaction.findFirst({ where: { id: cursor, userId } })))
@@ -205,7 +254,7 @@ export class CreditsService {
 		});
 		if (!story) throw new NotFoundException('Story not found');
 		let texts =
-			input.kind === 'SINGLE_AUDIO'
+			input.kind === 'SINGLE_AUDIO' || input.kind === 'ANALYSIS'
 				? [(input.content ?? story.content).trim()]
 				: story.scenes.map(scene => scene.text);
 		if (input.jobId) {
@@ -226,10 +275,12 @@ export class CreditsService {
 			input.kind === 'ANALYSIS' &&
 			story.analysisStatus === 'COMPLETED' &&
 			StoryAnalysisSchema.safeParse(story.analysisResult).success;
+		const policy = await usagePolicy(this.prisma);
 		return {
 			available: user.creditBalance,
 			blocked: user.creditsBlocked,
-			credits: cached ? 0 : this.cost(input.kind, texts, await this.pricing()),
+			credits: cached ? 0 : reservationCredits(policy, input.kind, texts),
+			billing: publicBilling(policy),
 			cached,
 			characters: texts.reduce((sum, text) => sum + Array.from(text.trim()).length, 0)
 		};

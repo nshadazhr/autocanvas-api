@@ -1,3 +1,4 @@
+import { fixtureCredits, fixtureConsent, fixturePolicy } from '../credits/billing-fixtures.js';
 import { AppSettingsService } from '../settings/app-settings.service.js';
 import { AdminAnalysisJobsService } from '../admin/admin-analysis-jobs.service.js';
 import { defaultAnalysisSettings } from '../settings/analysis-settings.service.js';
@@ -38,6 +39,7 @@ describe.skipIf(!databaseUrl)('analysis retries and shared AI budgets', () => {
 	const provider = {
 		analyze: vi.fn(),
 		assertEnabled: vi.fn().mockResolvedValue(undefined),
+		assertImportEnabled: vi.fn().mockResolvedValue(undefined),
 		getModel: vi.fn().mockResolvedValue('gemini-3.5-flash'),
 		getConfiguration: vi.fn(async () => ({
 			...defaultAnalysisSettings(await provider.getModel()),
@@ -46,26 +48,29 @@ describe.skipIf(!databaseUrl)('analysis retries and shared AI budgets', () => {
 		}))
 	};
 	let dispatchProviderRequest = true;
-	const service = new AudioStoriesService(
-		prisma as any,
-		{
-			...provider,
-			analyze: async (
-				content: string,
-				user: number,
-				model: string,
-				which: string,
-				onRequest?: () => Promise<void>
-			) => {
-				if (dispatchProviderRequest) await onRequest?.();
-				return provider.analyze(content, user, model, which);
-			}
-		} as any,
-		new StoryParserService(),
-		new StoryAnalysisValidatorService(),
-		config as any,
-		usage,
-		new CreditsService(prisma as any)
+	const service = fixtureConsent(
+		new AudioStoriesService(
+			prisma as any,
+			{
+				...provider,
+				analyze: async (
+					content: string,
+					user: number,
+					model: string,
+					which: string,
+					onRequest?: () => Promise<void>
+				) => {
+					if (dispatchProviderRequest) await onRequest?.();
+					return provider.analyze(content, user, model, which);
+				}
+			} as any,
+			new StoryParserService(),
+			new StoryAnalysisValidatorService(),
+			config as any,
+			usage,
+			fixtureCredits(prisma as any)
+		),
+		prisma
 	);
 	const result = {
 		characters: [{ name: 'Narrator', gender: 'Male' }],
@@ -727,6 +732,110 @@ describe.skipIf(!databaseUrl)('analysis retries and shared AI budgets', () => {
 			.expect(201);
 		expect((await job(response.body.id)).status).toBe('CANCELLED');
 	});
+	const csv =
+		'sceneOrder,sceneTitle,speakerName,gender,text,language,style,emotion,storyTitle\n1,,Narrator,Male,"Hello world",en-US,Narrative,calm,CSV title';
+	it('imports authenticated CSV without AI calls or analysis credits, persists canonical scenes/cast and titles', async () => {
+		const token = jwt.sign({ id: userId });
+		const response = await request(app.getHttpServer())
+			.post('/audio-stories/import-csv')
+			.set('Authorization', `Bearer ${token}`)
+			.send({ csv, title: 'User title' })
+			.expect(201);
+		const imported = response.body;
+		expect(imported).toMatchObject({ title: 'User title', analysisStatus: 'COMPLETED', content: 'Hello world' });
+		expect(imported.analysisResult).toMatchObject({
+			storyTitle: 'User title',
+			characters: [{ name: 'Narrator', gender: 'Male' }],
+			scenes: [{ sceneOrder: 1, gender: 'Male', sceneTitle: 'Hello world' }]
+		});
+		expect(imported.analysisResult.source).toBeUndefined();
+		expect(await prisma.audioScene.count({ where: { storyId: imported.id, sceneOrder: 1 } })).toBe(1);
+		expect(await prisma.audioCharacter.findFirst({ where: { storyId: imported.id } })).toMatchObject({
+			name: 'Narrator',
+			gender: 'Male',
+			voiceId: null
+		});
+		expect(await prisma.storyAnalysisJob.findFirst({ where: { storyId: imported.id } })).toMatchObject({
+			status: 'COMPLETED',
+			source: 'CSV_IMPORT',
+			attempts: 0
+		});
+		expect(await prisma.user.findUnique({ where: { id: userId } })).toMatchObject({ creditBalance: 100 });
+		expect(provider.analyze).not.toHaveBeenCalled();
+		await service.remove(imported.id, userId);
+	});
+	it('rejects invalid, oversized, unsigned and wrong-owner CSV imports without partial writes or charges', async () => {
+		const token = jwt.sign({ id: userId });
+		const before = await prisma.audioStory.count({ where: { userId } });
+		await request(app.getHttpServer()).post('/audio-stories/import-csv').send({ csv }).expect(401);
+		await request(app.getHttpServer())
+			.post('/audio-stories/import-csv')
+			.set('Authorization', `Bearer ${token}`)
+			.send({ csv: csv.replace('\n1,', '\n2,') })
+			.expect(400);
+		await request(app.getHttpServer())
+			.post('/audio-stories/import-csv')
+			.set('Authorization', `Bearer ${token}`)
+			.send({ csv: 'x'.repeat(30001) })
+			.expect(400);
+		await request(app.getHttpServer())
+			.post(`/audio-stories/${storyId}/import-csv`)
+			.set('Authorization', `Bearer ${jwt.sign({ id: userId + 999999 })}`)
+			.send({ csv })
+			.expect(404);
+		expect(await prisma.audioStory.count({ where: { userId } })).toBe(before);
+		expect(provider.analyze).not.toHaveBeenCalled();
+	});
+	it('replaces existing analysis atomically but refuses active analysis and retains recordings/history rows', async () => {
+		const pending = (await service.analyze(storyId, userId))!;
+		await expect(service.importCsv(userId, { csv }, storyId)).rejects.toMatchObject({ status: 409 });
+		await service.cancelAnalysis(storyId, userId, pending.id);
+		await service.importCsv(userId, { csv }, storyId);
+		expect(await prisma.audioStory.findUnique({ where: { id: storyId } })).toMatchObject({
+			title: 'Test',
+			analysisStatus: 'COMPLETED'
+		});
+		await service.importCsv(
+			userId,
+			{ csv: csv.replace('Hello world', 'New dialogue'), title: 'Replacement' },
+			storyId
+		);
+		expect(await prisma.audioStory.findUnique({ where: { id: storyId } })).toMatchObject({ title: 'Replacement' });
+		expect(await prisma.audioScene.count({ where: { storyId, sceneOrder: 1, text: 'New dialogue' } })).toBe(1);
+		expect(await prisma.audioScene.count({ where: { storyId, sceneOrder: { lt: 0 }, text: 'Hello world' } })).toBe(
+			1
+		);
+		expect(provider.analyze).not.toHaveBeenCalled();
+	});
+	it('publishes durable CSV provenance on list/detail/rename and blocks accidental AI analysis', async () => {
+		const imported = await service.importCsv(userId, { csv });
+		expect(imported.inputSource).toBe('CSV');
+		expect((await service.findOne(imported.id, userId)).inputSource).toBe('CSV');
+		expect((await service.findAll(userId)).find(story => story.id === imported.id)?.inputSource).toBe('CSV');
+		expect((await service.update(imported.id, userId, { title: 'Renamed CSV' })).inputSource).toBe('CSV');
+		await expect(service.analyze(imported.id, userId)).rejects.toMatchObject({ status: 409 });
+		const edited = await service.update(imported.id, userId, { content: 'Changed source text' });
+		expect(edited).toMatchObject({ inputSource: 'CSV', analysisStatus: 'PENDING', analysisResult: null });
+		await expect(service.analyze(imported.id, userId)).rejects.toMatchObject({ status: 409 });
+		expect(provider.analyze).not.toHaveBeenCalled();
+		await service.remove(imported.id, userId);
+	});
+	it('publishes analysis provenance for text drafts and prepared text without provider metadata', async () => {
+		expect((await service.findOne(storyId, userId)).inputSource).toBe('ANALYSIS');
+		const analysis = (await service.analyze(storyId, userId))!;
+		await service.processAnalysisJob(analysis.id);
+		const story = await service.findOne(storyId, userId);
+		expect(story.inputSource).toBe('ANALYSIS');
+		expect(story.analysisResult).not.toHaveProperty('source');
+		expect(story.analysisResult).not.toHaveProperty('inputSource');
+	});
+
+	it('enforces the existing audio/maintenance switch on CSV admission', async () => {
+		provider.assertImportEnabled.mockRejectedValueOnce(Object.assign(new Error('disabled'), { status: 503 }));
+		await expect(service.importCsv(userId, { csv })).rejects.toMatchObject({ status: 503 });
+		expect(provider.analyze).not.toHaveBeenCalled();
+	});
+
 	it('uses local parser for valid structured scripts without a provider call', async () => {
 		await service.update(storyId, userId, {
 			content: 'SCENE 1\nTTS PROMPT — Narrator | Male | Calm, Narrative\n"Hello world"'

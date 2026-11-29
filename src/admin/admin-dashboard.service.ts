@@ -16,7 +16,7 @@ export class AdminDashboardService {
 						tx.user.count(),
 						tx.project.count(),
 						tx.audioStory.count(),
-						tx.animationProject.count(),
+						tx.studio2dProject.count(),
 						tx.audioGenerationJob.groupBy({ by: ['status'], _count: { _all: true } }),
 						tx.$queryRaw<Array<{ day: Date; count: bigint }>>(Prisma.sql`
      SELECT date_trunc('day', "created_at") AS day, COUNT(*) AS count
@@ -64,7 +64,7 @@ export class AdminDashboardService {
 						audioJobs: totalJobs,
 						failedJobs: counts.FAILED + counts.PARTIAL
 					},
-					projectBreakdown: { projects, audioStories: stories, animationProjects: animations },
+					projectBreakdown: { projects, audioStories: stories, studio2dProjects: animations },
 					audioJobs: { total: totalJobs, statuses: counts },
 					userGrowth,
 					canViewUsers: includeUsers,

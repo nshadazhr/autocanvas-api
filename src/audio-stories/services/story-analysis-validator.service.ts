@@ -7,6 +7,7 @@ interface AnalysisCharacter {
 
 interface AnalysisScene {
 	sceneOrder: number;
+	gender?: string;
 	speakerName: string;
 	text: string;
 	language: string;
@@ -25,6 +26,7 @@ export class StoryAnalysisValidatorService {
 		const errors: string[] = [];
 
 		const characterNames = new Set(result.characters.map(character => character.name.trim()));
+		const genders = new Map(result.characters.map(character => [character.name.trim(), character.gender]));
 
 		if (result.scenes.length === 0) {
 			errors.push('No scenes found');
@@ -42,6 +44,10 @@ export class StoryAnalysisValidatorService {
 				errors.push(`SCENE ${scene.sceneOrder}: Speaker missing`);
 			} else if (!characterNames.has(scene.speakerName.trim())) {
 				errors.push(`SCENE ${scene.sceneOrder}: Speaker "${scene.speakerName}" not found in characters`);
+			}
+
+			if (scene.gender && scene.gender !== genders.get(scene.speakerName?.trim())) {
+				errors.push(`SCENE ${scene.sceneOrder}: Gender does not match character`);
 			}
 
 			if (!scene.text?.trim()) {

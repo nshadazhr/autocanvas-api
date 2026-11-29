@@ -30,6 +30,11 @@ export class PackDto {
 	@IsInt() @Min(100) @Max(100000000) amountPaise!: number;
 	@IsBoolean() active!: boolean;
 }
+export class UsageReviewDto {
+	@IsString() @Length(1, 30) providerCostInr!: string;
+	@IsString() @Length(3, 500) note!: string;
+	@IsUUID() requestId!: string;
+}
 @Controller('admin/credits')
 @UseGuards(AuthOriginGuard, AdminAuthGuard, SuperAdminGuard)
 export class AdminCreditsController {
@@ -37,6 +42,34 @@ export class AdminCreditsController {
 		private readonly prisma: PrismaService,
 		private readonly credits: CreditsService
 	) {}
+	@Get('usage-reservations') @Header('Cache-Control', 'private, no-store') usageReservations(
+		@Query('status') status = 'REVIEW',
+		@Query('page') rawPage = '1'
+	) {
+		const page = Number(rawPage);
+		if (
+			!['REVIEW', 'RESERVED', 'SETTLED', 'RELEASED', 'ALL'].includes(status) ||
+			!Number.isSafeInteger(page) ||
+			page < 1 ||
+			page > 10000
+		)
+			throw new BadRequestException('Invalid usage reservation filter');
+		return this.prisma.usageBillingReservation.findMany({
+			where: status === 'ALL' ? {} : { status },
+			orderBy: [{ createdAt: 'desc' }, { reference: 'desc' }],
+			skip: (page - 1) * 50,
+			take: 50
+		});
+	}
+	@Post('usage-reservations/:reference/reconcile') reconcileUsage(
+		@Req() req: { user: { id: number } },
+		@Param('reference') reference: string,
+		@Body() dto: UsageReviewDto
+	) {
+		if (reference.length > 160 || dto.note.trim().length < 3)
+			throw new BadRequestException('Invalid reconciliation reference or note');
+		return this.credits.billingReview(reference, dto.providerCostInr, req.user.id, dto.note.trim(), dto.requestId);
+	}
 	@Get('users') @Header('Cache-Control', 'private, no-store') users(@Query('search') search = '') {
 		return this.prisma.user.findMany({
 			where: {

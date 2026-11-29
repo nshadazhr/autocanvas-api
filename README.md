@@ -15,6 +15,16 @@ NestJS backend for the separate AutoCanvas user/admin applications. PostgreSQL +
 For user UI setup/behavior see the web repository README and frontend guide when that checkout is available. Admin frontend status lives in the `autocanvas-admin` README.
 
 
+Model cost reporting additionally requires migration `20261101010000_model_cost_snapshots` and regenerated Prisma. It adds nullable original-character/environment/outcome metadata without rewriting history. Apply pending migrations to the intended database before deploying this API/admin; implementation tests migrate only disposable local test databases. See the [model cost contract](docs/api-overview.md#observed-model-cost-per-1000-characters).
+
+The 3D asset library and 3D Studio projects require migrations `20261103120000_assets_3d`, `20261103180000_studio_3d_projects`, `20261104090000_studio_3d_audio` and `20261104150000_user_audio_library` and regenerated Prisma before deploying this code. The first three are additive; the last creates the per-user `UserAudio` library, copies existing `Studio3dAudio` rows into it (same ids and storage locations, no objects moved) and then drops `Studio3dAudio`. Review the SQL and the target database before running `npx prisma migrate deploy --config prisma7.config.ts`. See the [3D asset library](docs/api-overview.md#3d-asset-library-super-admin-upload-signed-in-read) and [3D Studio projects](docs/api-overview.md#3d-studio-projects-signed-in-owner) contracts.
+
+The 2D Studio rename requires migration `20261107120000_rename_animation_to_studio_2d` and regenerated Prisma before deploying this code. It renames `AnimationProject`/`AnimationScene` (and their keys, indexes and id sequences) to `Studio2dProject`/`Studio2dScene` in place, keeping every row, and moves a saved `enableVideoStudio` web setting to `enable2dStudio`. Deploy the web and admin apps that use `/studio-2d` and `enable2dStudio` together with it.
+
+2D Studio projects then need migration `20261108090000_studio_2d_project_document`. It stores each project as one document with a revision (like 3D Studio), moves the old scenes into it, removes the `Studio2dScene` table and the width/height/fps columns, and stops without changes if an old scene has saved `canvasData`. The `/studio-2d` routes now also require the `enable2dStudio` switch. Deploy the web and admin apps from the same change.
+
+The 2D asset library then needs migrations `20261109090000_studio_2d_picture_library` (the old `Asset2d` table) and `20261110090000_asset_library`, which creates `AssetFolder` and `Asset`, moves the old pictures into Library folders with their ids and drops `Asset2d`, and `20261111090000_asset_folder_cover` (folder cover columns). Deploy the web and admin apps from the same change.
+
 ## Local setup
 
 
@@ -86,6 +96,15 @@ AUDIO_FLOW_TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/autocanvas_tes
 ```
 
 
+For the complete backend suite, use that same migrated disposable database and run files serially:
+
+```sh
+AUDIO_FLOW_TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/autocanvas_test npx vitest run --no-file-parallelism --testTimeout 20000 --hookTimeout 20000
+AUDIO_FLOW_TEST_DATABASE_URL=postgresql://postgres@127.0.0.1:5432/autocanvas_test npm run test:e2e
+```
+
+The HTTP smoke suite validates the current `/app-config`, maintenance and protected-profile boundaries. It requires the explicit local `_test` URL before initializing the full application, selects that database instead of the application DATABASE_URL, uses fixture provider credentials/local storage and blocks external fetch requests. It does not exercise real provider payments, AI generation or cloud storage. Unit tests for auth, user profiles and generic projects use typed dependency fixtures to check public-field/cookie/realm/ownership boundaries; HTTP authorization is exercised separately by integration suites.
+
 Missing test DB configuration causes those database suites to skip. Example connection details are placeholders, not deployed credentials. The suites require an explicitly configured disposable test database; skipped suites are not passed tests.
 
 
@@ -125,7 +144,7 @@ and [audio flow](docs/audio-flow.md).
 Super Admin now manages shared web text (English/Hindi), public JSON app settings, new-AI/provider feature switches, analysis and outline model settings, multi-scene recovery settings, credits pricing and new-payment checkout enablement. Read [API overview](docs/api-overview.md) and [audio flow](docs/audio-flow.md) before deployment. Provider credentials are managed only through backend GEMINI_API_KEY / OPENAI_API_KEY environment settings. Apply migration `20261028143000_env_only_provider_keys` and regenerate Prisma when upgrading; it removes stored credentials and source flags, preserving models and feature settings. Credits billing and Razorpay INR checkout are implemented; activation requires merchant configuration. See environment notes below and the retained API/auth guides for setup boundaries.
 
 
-The public app bootstrap is `GET /app-config` returning appStrings/appSettings/locale/features. Local frontend defaults remain the fallback. Admin saves reuse one existing AppSetting writer; provider credentials stay in the backend environment. No generated string catalog, new config table or schema migration is required. See the frontend guide for the four-step request/context/hook flow.
+The public app bootstrap is `GET /app-config` returning appStrings/appSettings/locale/features and optional maintenanceNotice. The web app loads that snapshot once per full page load; normal settings/strings changes require a reload. Public `GET /app-config/maintenance` returns only maintenanceMode/maintenanceNotice for the separate visible-tab background check, with no-store caching. Deploy this backend endpoint before the updated web client. Local frontend defaults remain the fallback. Admin saves reuse one existing AppSetting writer; provider credentials stay in the backend environment. No generated string catalog, new config table or schema migration is required. See the frontend guide for the four-step request/context/hook flow.
 
 
 Automatic provider key switching is removed. Only GEMINI_API_KEY / OPENAI_API_KEY are used; legacy multi-key env flags and per-key quota controls are ignored. Provider keys stay in server environment configuration.
@@ -195,3 +214,10 @@ AGENTS.md owns contributor/AI-agent rules. This README owns local setup and comm
 
 
 Razorpay checkout enablement is managed only by Super Admin → Pricing & Credits → Payment checkout. Credentials remain backend environment values. A disabled checkout does not disable existing payment verification/reconciliation or signed webhook processing. See [payments contract](docs/api-overview.md#runtime-admin-controls). Existing installations should save and verify their current effective flag before manually removing legacy `RAZORPAY_ENABLED`; agents must not edit real environment files.
+
+## Finance deployment prerequisite
+
+Before using Finance, apply `20261031130000_finance_ledger` using the existing migration command and regenerate Prisma. Set backend deployment tag `APP_ENV=local|sandbox|production` manually in the matching environment; keep NODE_ENV production for hosted sandbox/prod. Provider prices, FX, invoices and verified deductions require owner input through Super Admin Finance. No actual provider prices or historical costs are seeded. Read the [finance API contract](docs/api-overview.md#finance-ledger-and-reporting-super-admin) before deployment. Never run the disposable-test commands against an application database.
+
+
+Usage-based billing requires additive migration `20261031183000_usage_billing` and regenerated Prisma before matching API/admin/web deployment. New work has one usage-based system. Configure provider rates/FX, credit value and text reservation budgets through Super Admin. Analysis and audio have independent optional caps: blank/null uses normal usage, 0 is free, a number caps the usage charge. Removed pricing-mode/free-offer switches and fixed generation prices are not used. Historical accepted holds are preserved. No `.env` value or additional schema migration is needed for this simplification. See [usage charging contract](docs/api-overview.md#usage-based-charging). Tests migrate only disposable local databases, not application data.

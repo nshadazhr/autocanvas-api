@@ -1,3 +1,4 @@
+import { withFinanceContext } from '../finance/finance-context.js';
 import { storyFolder, storyDownloadName, storageLabel } from './utils/audio-storage-names.js';
 import { CreditsService } from '../credits/credits.service.js';
 import { AiCapacityError } from '../ai/usage/ai-capacity.error.js';
@@ -146,7 +147,7 @@ export class SingleVoiceService implements OnModuleInit, OnModuleDestroy {
 		userId: number,
 		voiceId: number,
 		style?: string,
-		draft?: { title?: string; content?: string }
+		draft?: { title?: string; content?: string; maxCredits?: number }
 	) {
 		await this.tts.assertEnabled();
 		const selectedStyle = style?.trim() || '';
@@ -165,7 +166,15 @@ export class SingleVoiceService implements OnModuleInit, OnModuleDestroy {
 			if (!voice?.isActive || !['GOOGLE', 'GEMINI'].includes(voice.provider.toUpperCase()))
 				throw new BadRequestException('Voice is unavailable');
 			const attemptId = randomUUID();
-			await this.credits.reserve(tx, userId, 'single:' + attemptId, 'SINGLE_AUDIO', [content], storyId);
+			await this.credits.reserve(
+				tx,
+				userId,
+				'single:' + attemptId,
+				'SINGLE_AUDIO',
+				[content],
+				storyId,
+				draft?.maxCredits
+			);
 			const previous = story.analysisResult as Record<string, any> | null;
 			await tx.audioStory.update({
 				where: { id: storyId },
@@ -426,7 +435,9 @@ export class SingleVoiceService implements OnModuleInit, OnModuleDestroy {
 					});
 					if (!owner) return;
 					try {
-						wav = await this.generateSegment(segment, voiceName, model, userId, style, storyId, attemptId);
+						wav = await withFinanceContext({ storyId, creditReference: 'single:' + attemptId }, () =>
+							this.generateSegment(segment, voiceName, model, userId, style, storyId, attemptId)
+						);
 						break;
 					} catch (error) {
 						if (!(error instanceof AiCapacityError)) throw error;

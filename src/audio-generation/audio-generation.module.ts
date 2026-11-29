@@ -1,3 +1,4 @@
+import { FinanceModule } from '../finance/finance.module.js';
 import { CreditsModule } from '../credits/credits.module.js';
 import { AppSettingsModule } from '../settings/app-settings.module.js';
 import { AiUsageModule } from '../ai/usage/ai-usage.module.js';
@@ -11,7 +12,7 @@ import { SingleVoiceController } from './single-voice.controller.js';
 import { StorageModule } from '../storage/storage.module.js';
 
 @Module({
-	imports: [CreditsModule, AiUsageModule, StorageModule, AppSettingsModule],
+	imports: [FinanceModule, CreditsModule, AiUsageModule, StorageModule, AppSettingsModule],
 	controllers: [AudioGenerationController, SingleVoiceController],
 	providers: [GeminiTtsService, audioGenerationService, SingleVoiceService, PrismaService]
 })

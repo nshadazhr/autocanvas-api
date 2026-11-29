@@ -1,3 +1,5 @@
+import { usagePolicy, reservationCredits } from './usage-billing.js';
+import { fixtureCredits, fixtureConsent, fixturePolicy } from '../credits/billing-fixtures.js';
 import { AppSettingsService } from '../settings/app-settings.service.js';
 import 'reflect-metadata';
 import { beforeAll, afterAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -29,7 +31,7 @@ if (url && (new URL(url).hostname !== '127.0.0.1' || !new URL(url).pathname.ends
 	throw new Error('Isolated local *_test DB required');
 describe.skipIf(!url)('Credit ledger and captured Razorpay payments', () => {
 	const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: url! }) });
-	const credits = new CreditsService(prisma as any);
+	const credits = fixtureCredits(prisma as any);
 	const settings: Record<string, string> = {
 		RAZORPAY_ENABLED: 'true',
 		RAZORPAY_KEY_ID: 'rzp_test_fixture',
@@ -60,9 +62,11 @@ describe.skipIf(!url)('Credit ledger and captured Razorpay payments', () => {
 			update: { value: values }
 		});
 	const balance = async () => (await prisma.user.findUniqueOrThrow({ where: { id: userId } })).creditBalance;
+	const fixtureRun = randomUUID();
 	const reserve = (ref: string, texts: string[] = [], kind: 'ANALYSIS' | 'AUDIO' = 'ANALYSIS') =>
-		prisma.$transaction(tx => credits.reserve(tx, userId, ref, kind, texts, 123));
-	const finish = (ref: string, success: boolean) => prisma.$transaction(tx => credits.finish(tx, ref, success));
+		prisma.$transaction(tx => credits.reserve(tx, userId, ref + fixtureRun, kind, texts, 123));
+	const finish = (ref: string, success: boolean) =>
+		prisma.$transaction(tx => credits.finish(tx, ref + fixtureRun, success));
 	const signature = (order: string, payment = 'pay_fixture') =>
 		createHmac('sha256', settings.RAZORPAY_KEY_SECRET)
 			.update(order + '|' + payment)
@@ -143,6 +147,10 @@ describe.skipIf(!url)('Credit ledger and captured Razorpay payments', () => {
 	beforeEach(async () => {
 		settings.RAZORPAY_ENABLED = 'true';
 		await runtime.updateSection('payments', { checkoutEnabled: null });
+		await prisma.financeCreditAllocation.deleteMany({ where: { userId: { in: users } } });
+		await prisma.financeCreditLot.deleteMany({ where: { userId: { in: users } } });
+		await prisma.financePayment.deleteMany({ where: { userId: { in: users } } });
+		await prisma.usageBillingReservation.deleteMany({ where: { userId: { in: users } } });
 		await prisma.creditTransaction.deleteMany({ where: { userId: { in: users } } });
 		await prisma.creditPurchase.deleteMany({ where: { userId: { in: users } } });
 		await prisma.user.updateMany({
@@ -186,6 +194,10 @@ describe.skipIf(!url)('Credit ledger and captured Razorpay payments', () => {
 	afterAll(async () => {
 		vi.unstubAllGlobals();
 		await app?.close();
+		await prisma.financeCreditAllocation.deleteMany({ where: { userId: { in: users } } });
+		await prisma.financeCreditLot.deleteMany({ where: { userId: { in: users } } });
+		await prisma.financePayment.deleteMany({ where: { userId: { in: users } } });
+		await prisma.usageBillingReservation.deleteMany({ where: { userId: { in: users } } });
 		await prisma.creditTransaction.deleteMany({ where: { userId: { in: users } } });
 		await prisma.creditPurchase.deleteMany({ where: { userId: { in: users } } });
 		await prisma.creditPack.deleteMany({ where: { id: { in: packs } } });
@@ -303,7 +315,8 @@ describe.skipIf(!url)('Credit ledger and captured Razorpay payments', () => {
 		await pricing({ analysisCredits: 90, audioCreditsPer1000Characters: 1000 });
 		await finish('fixture:price', true);
 		expect(await balance()).toBe(90);
-		expect(credits.cost('AUDIO', ['😀a'], await credits.pricing())).toBe(2);
+		await fixturePolicy(prisma);
+		expect(reservationCredits(await usagePolicy(prisma as any), 'AUDIO', ['😀a'])).toBe(2);
 	});
 	it('grants welcome credits once only to verified eligible users', async () => {
 		await pricing({ welcomeCredits: 25 });

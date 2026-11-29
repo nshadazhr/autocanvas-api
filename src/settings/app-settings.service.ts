@@ -180,15 +180,83 @@ export class AppSettingsService {
 			for (const [field, value] of Object.entries(values)) {
 				if (!Object.hasOwn(defaults, field)) throw new BadRequestException('Unknown setting: ' + field);
 				if (value === null) continue;
-				if (typeof value !== typeof defaults[field])
+				if (
+					typeof value !==
+					(name === 'usage-billing' && field.endsWith('MaximumCredits') ? 'number' : typeof defaults[field])
+				)
 					throw new BadRequestException('Invalid setting type: ' + field);
 				if (
 					typeof value === 'number' &&
 					(!Number.isSafeInteger(value) ||
-						value < (name === 'pricing' ? 0 : 1) ||
+						value < (name === 'pricing' || name === 'finance' || name === 'usage-billing' ? 0 : 1) ||
 						value > (name === 'processing' && field.endsWith('CharactersPerDay') ? 1000000000 : 1000000))
 				)
 					throw new BadRequestException('Numeric setting is out of range');
+				if (name === 'usage-billing' && field === 'creditValuePaise' && Number(value) < 1)
+					throw new BadRequestException('Credit value must be positive');
+				if (name === 'finance') {
+					const bounds: Record<string, number> = {
+						targetMarginBps: 9900,
+						costAllowanceBps: 100000,
+						recommendationMinimumSamples: 10000,
+						recommendationMinimumCharacters: 1000000
+					};
+					const upper = bounds[field];
+					if (Number(value) > upper || (field.startsWith('recommendationMinimum') && Number(value) < 1))
+						throw new BadRequestException('Finance setting out of range');
+				}
+				if (name === 'assets-3d') {
+					// Upload transport is capped at 64 MB; a larger configured limit could never be used.
+					const upper = field.endsWith('FileMb') ? 64 : field === 'maxTextureSize' ? 8192 : 10000000;
+					if (Number(value) > upper) throw new BadRequestException('Asset setting out of range: ' + field);
+				}
+				if (name === 'studio-2d') {
+					const upper: Record<string, number> = {
+						maxProjectsPerUser: 10000,
+						maxScenesPerProject: 200,
+						maxObjectsPerScene: 500,
+						maxCameraShots: 500,
+						maxAudioClips: 100,
+						// The API's JSON body limit is 100 KB, so a larger document could never arrive.
+						maxDocumentKb: 95,
+						maxSceneMinutes: 60,
+						// Picture uploads are capped at 20 MB by the transport.
+						maxPictureFileMb: 20,
+						maxPictureSide: 8192,
+						maxUserFolderDepth: 10,
+						maxUserFolders: 1000,
+						maxUserAssets: 10000,
+						maxUserStorageMb: 100000
+					};
+					if (Number(value) > upper[field])
+						throw new BadRequestException('Studio setting out of range: ' + field);
+				}
+				if (name === 'audio-library') {
+					const upper: Record<string, number> = {
+						// Audio uploads are capped at 50 MB by the transport.
+						maxAudioFileMb: 50,
+						maxUserFolderDepth: 10,
+						maxUserFolders: 1000,
+						maxUserFiles: 10000,
+						maxUserStorageMb: 100000
+					};
+					if (Number(value) > upper[field])
+						throw new BadRequestException('Audio library setting out of range: ' + field);
+				}
+				if (name === 'studio-3d') {
+					const upper: Record<string, number> = {
+						maxProjectsPerUser: 10000,
+						maxScenesPerProject: 100,
+						maxObjectsPerScene: 500,
+						// The API's JSON body limit is 100 KB, so a larger document could never arrive.
+						maxDocumentKb: 95,
+						// Uploads are capped at 64 MB by the transport.
+						maxAudioFileMb: 64,
+						maxAudioFilesPerUser: 10000
+					};
+					if (Number(value) > upper[field])
+						throw new BadRequestException('Studio setting out of range: ' + field);
+				}
 				if (name === 'maintenance' && field.endsWith('ReminderMinutes') && Number(value) > 1440)
 					throw new BadRequestException('Reminder times must be 1–1440 minutes before start');
 				if (field === 'outlineModel' && !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,119}$/.test(String(value)))
@@ -218,6 +286,42 @@ export class AppSettingsService {
 			);
 	}
 
+	private publicMaintenanceNotice(notice: Values) {
+		return notice.noticeEnabled === true &&
+			typeof notice.message === 'string' &&
+			typeof notice.startsAt === 'string' &&
+			typeof notice.endsAt === 'string' &&
+			notice.message.trim().length > 0 &&
+			notice.message.length <= 500 &&
+			Number.isFinite(Date.parse(notice.startsAt)) &&
+			Date.parse(notice.endsAt) > Date.now() &&
+			Date.parse(notice.endsAt) > Date.parse(notice.startsAt)
+			? {
+					enabled: true,
+					message: notice.message,
+					startsAt: notice.startsAt,
+					endsAt: notice.endsAt,
+					reminderMinutes: [
+						notice.earlyReminderMinutes,
+						notice.soonReminderMinutes,
+						notice.finalReminderMinutes
+					]
+				}
+			: null;
+	}
+
+	/** Public status only; ordinary frontend settings/strings are loaded once at bootstrap. */
+	async maintenanceStatus() {
+		const [{ values: flags }, { values: notice }] = await Promise.all([
+			this.section('features'),
+			this.section('maintenance')
+		]);
+		return {
+			maintenanceMode: flags.maintenanceMode === true,
+			maintenanceNotice: this.publicMaintenanceNotice(notice)
+		};
+	}
+
 	/** Public allowlists only: never return credentials or whole private configuration sections. */
 	async appConfig(locale?: string) {
 		const { values: appSettings } = await this.section('web-settings');
@@ -231,28 +335,7 @@ export class AppSettingsService {
 			appSettings,
 			appStrings,
 			locale: language,
-			maintenanceNotice:
-				notice.noticeEnabled === true &&
-				typeof notice.message === 'string' &&
-				typeof notice.startsAt === 'string' &&
-				typeof notice.endsAt === 'string' &&
-				notice.message.trim().length > 0 &&
-				notice.message.length <= 500 &&
-				Number.isFinite(Date.parse(notice.startsAt)) &&
-				Date.parse(notice.endsAt) > Date.now() &&
-				Date.parse(notice.endsAt) > Date.parse(notice.startsAt)
-					? {
-							enabled: true,
-							message: notice.message,
-							startsAt: notice.startsAt,
-							endsAt: notice.endsAt,
-							reminderMinutes: [
-								notice.earlyReminderMinutes,
-								notice.soonReminderMinutes,
-								notice.finalReminderMinutes
-							]
-						}
-					: null,
+			maintenanceNotice: this.publicMaintenanceNotice(notice),
 			features: {
 				maintenanceMode: flags.maintenanceMode,
 				audioEnabled: flags.audioEnabled,

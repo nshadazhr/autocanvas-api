@@ -1,3 +1,4 @@
+import { fixtureCredits, fixtureConsent, fixturePolicy } from '../credits/billing-fixtures.js';
 import { CreditsService } from '../credits/credits.service.js';
 import { sceneDownloadFilename } from './utils/scene-download-filename.js';
 import { beforeAll, afterAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
@@ -7,6 +8,8 @@ import { PrismaPg } from '@prisma/adapter-pg';
 import { PrismaClient } from '../generated/prisma/client.js';
 import { audioGenerationService } from './audio-generation.service.js';
 import { SingleVoiceService } from './single-voice.service.js';
+import { StoryParserService } from '../audio-stories/services/story-parser.service.js';
+import { StoryAnalysisValidatorService } from '../audio-stories/services/story-analysis-validator.service.js';
 import { AudioStoriesService } from '../audio-stories/audio-stories.service.js';
 import { ProviderRateLimitError } from './errors/provider-rate-limit.error.js';
 import { sceneAudioRevision } from './utils/scene-audio-revision.js';
@@ -70,23 +73,32 @@ describe.skipIf(!databaseUrl)('audio flow with real PostgreSQL and stubbed Gemin
 			};
 		})
 	};
-	const service = new audioGenerationService(
-		prisma as any,
-		tts as any,
-		{ get: () => undefined } as any,
-		storage as any,
-		{ section: async () => ({ values: { maxRecoveryAttempts: 3, recoveryRetryDelayMs: 60000 } }) } as any,
-		new CreditsService(prisma as any)
+	const service = fixtureConsent(
+		new audioGenerationService(
+			prisma as any,
+			tts as any,
+			{ get: () => undefined } as any,
+			storage as any,
+			{ section: async () => ({ values: { maxRecoveryAttempts: 3, recoveryRetryDelayMs: 60000 } }) } as any,
+			fixtureCredits(prisma as any)
+		),
+		prisma
 	);
-	const single = new SingleVoiceService(prisma as any, tts as any, storage as any, new CreditsService(prisma as any));
-	const stories = new AudioStoriesService(
-		prisma as any,
-		{} as any,
-		{} as any,
-		{} as any,
-		{} as any,
-		{} as any,
-		new CreditsService(prisma as any)
+	const single = fixtureConsent(
+		new SingleVoiceService(prisma as any, tts as any, storage as any, fixtureCredits(prisma as any)),
+		prisma
+	);
+	const stories = fixtureConsent(
+		new AudioStoriesService(
+			prisma as any,
+			{} as any,
+			{} as any,
+			{} as any,
+			{} as any,
+			{} as any,
+			fixtureCredits(prisma as any)
+		),
+		prisma
 	);
 	let userId: number;
 	let voice: any;
@@ -206,6 +218,40 @@ describe.skipIf(!databaseUrl)('audio flow with real PostgreSQL and stubbed Gemin
 			where: { storyId: story.id },
 			orderBy: { sceneOrder: 'asc' }
 		});
+	});
+
+	it('runs CSV import through existing voice assignment, paid generation and saved audio', async () => {
+		const csvStories = fixtureConsent(
+			new AudioStoriesService(
+				prisma as any,
+				{ assertImportEnabled: async () => {} } as any,
+				new StoryParserService(),
+				new StoryAnalysisValidatorService(),
+				{} as any,
+				{ limit: (_key: string, fallback: number) => fallback } as any,
+				fixtureCredits(prisma as any)
+			),
+			prisma
+		);
+		const csv =
+			'sceneOrder,speakerName,gender,text,language,style,emotion\n1,Narrator,Male,"Hello world",en-US,Narrative,calm';
+		const imported = await csvStories.importCsv(userId, { csv });
+		await expect(service.createGenerationJob(imported.id, userId)).rejects.toThrow('voice');
+		await csvStories.updateCast(imported.id, userId, {
+			characters: [{ name: 'Narrator', gender: 'Male', voiceId: voice.id }]
+		});
+		const generated = await service.createGenerationJob(imported.id, userId);
+		await expect(csvStories.importCsv(userId, { csv }, imported.id)).rejects.toMatchObject({ status: 409 });
+		await service.processGenerationJob(generated.id);
+		const completed = await prisma.audioGenerationJob.findUniqueOrThrow({ where: { id: generated.id } });
+		expect(completed.status).toBe('COMPLETED');
+		expect(tts.generateSpeech).toHaveBeenCalledTimes(1);
+		const item = await prisma.audioGenerationJobItem.findFirstOrThrow({
+			where: { jobId: generated.id },
+			include: { audio: true }
+		});
+		expect(item.audio).not.toBeNull();
+		await csvStories.remove(imported.id, userId);
 	});
 
 	it('settles paid partial work and charges only the successful failed-scene retry', async () => {

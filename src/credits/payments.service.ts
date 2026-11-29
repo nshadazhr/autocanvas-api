@@ -1,3 +1,4 @@
+import { capturePayment } from '../finance/credit-accounting.js';
 import { AppSettingsService } from '../settings/app-settings.service.js';
 import {
 	BadRequestException,
@@ -179,6 +180,7 @@ export class PaymentsService {
 			if (!purchase) return { status: 'IGNORED' };
 			if (payment.amount !== purchase.amountPaise || payment.currency !== 'INR')
 				throw new BadRequestException('Payment amount or currency mismatch');
+			await capturePayment(tx, purchase, payment, review);
 			if (purchase.status === 'REVIEWED' || (review && purchase.status === 'REVIEW'))
 				return { status: purchase.status };
 			if (review || payment.amount_refunded > 0 || payment.status === 'refunded') {
